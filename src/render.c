@@ -24,7 +24,7 @@ enum {
     C_FAM0, C_FAM1, C_FAM2, C_FAM3, C_FAM4, C_FAM5,
     C_DIM0, C_DIM1, C_DIM2, C_DIM3, C_DIM4, C_DIM5,
     C_ICE, C_ICE_MARK, C_ZOMBIE, C_LABEL,
-    C_NEW, C_NEW_FISH,
+    C_NEW, C_NEW_FISH, C_HALO_NEW, C_HALO_DEAD,
     C_PANEL_BG, C_PANEL_FG, C_BORDER, C_TITLE, C_GOOD, C_BAD, C_WARN, C_BAR_EMPTY, C_MUTED,
     C_INTRO0, C_INTRO1,
     C_COUNT
@@ -41,7 +41,7 @@ static const short PALETTE_256[C_COUNT] = {
     226, 214, 213, 154, 203, 195,      /* oilalar: sariq, to'q sariq, pushti, yashil-sariq, qizil, oq-moviy */
     178, 172, 170, 112, 167, 152,      /* orqa qatlam uchun xiraroq tuslar */
     123, 231, 248, 252,                /* muz, muz belgisi, zombi, yorliq */
-    118, 231,                          /* yangi jarayon: yashil ★ yorliq, oq miltillash */
+    231, 231, 28, 124,                 /* yangi/tugagan jarayon: oq yorliq va miltillash, yashil va qizil maydon */
     235, 252, 74, 220, 77, 203, 220, 240, 245,   /* panellar */
     226, 214,                          /* intro */
 };
@@ -57,7 +57,7 @@ static const short PALETTE_8[C_COUNT] = {
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
     COLOR_CYAN, COLOR_WHITE, COLOR_WHITE, COLOR_WHITE,
-    COLOR_GREEN, COLOR_WHITE,
+    COLOR_WHITE, COLOR_WHITE, COLOR_GREEN, COLOR_RED,
     COLOR_BLACK, COLOR_WHITE, COLOR_CYAN, COLOR_YELLOW, COLOR_GREEN, COLOR_RED, COLOR_YELLOW,
     COLOR_WHITE, COLOR_WHITE,
     COLOR_YELLOW, COLOR_YELLOW,
@@ -238,11 +238,68 @@ static int in_light_ray(const aquarium_t *aq, int row, int x)
     return ray_coverage(aq, row, x) >= 0.5f;
 }
 
-/* (row, x) katakdagi suv fon rangi: gradient + nur */
+/* ---- Hodisa maydonlari ("halo") ----
+ * Yangi jarayon baliqi atrofi yashil, tugagan (yuzaga ko'tarilayotgan) baliq atrofi
+ * qizil to'rtburchak bilan bo'yaladi — hodisa uzoqdan ham ko'rinsin. Har kadrda
+ * bir marta hisoblanadi; water_bg ularni oddiy suv fonidan ustun qo'yadi, shuning
+ * uchun baliq, yorliq va pufakchalar ham shu fonda chiziladi. */
+#define MAX_HALOS 32
+#define HALO_PAD_X 2      /* baliqdan chap/o'ngga qancha katak */
+#define HALO_PAD_Y 1      /* tepa/pastga qancha qator (tepadagi qatorda yorliq turadi) */
+
+typedef struct {
+    int x0, y0, x1, y1;   /* akvarium koordinatalari, chegaralar kiradi */
+    int color;            /* C_HALO_NEW yoki C_HALO_DEAD */
+} halo_t;
+
+static halo_t halos[MAX_HALOS];
+static int    halo_count;
+
+/* Joriy kadr uchun hodisa maydonlarini yig'adi */
+static void update_halos(const aquarium_t *aq)
+{
+    int bottom = aq->height - SAND_ROWS - 1;
+
+    halo_count = 0;
+    for (int i = 0; i < aq->fish_count && halo_count < MAX_HALOS; i++) {
+        const fish_t *f = &aq->fish[i];
+        halo_t       *h = &halos[halo_count];
+        int           x = (int)lroundf(f->x), y = (int)lroundf(f->y);
+
+        if (f->mode == FISH_DYING && !fish_is_gone(f))
+            h->color = C_HALO_DEAD;
+        else if (f->new_timer > 0.0f && fish_is_selectable(f))
+            h->color = C_HALO_NEW;
+        else
+            continue;
+        h->x0 = x - HALO_PAD_X;
+        h->x1 = x + fish_width(f) - 1 + HALO_PAD_X;
+        h->y0 = y - HALO_PAD_Y < 0 ? 0 : y - HALO_PAD_Y;
+        h->y1 = y + fish_height(f) - 1 + HALO_PAD_Y;
+        if (h->y1 > bottom)
+            h->y1 = bottom;
+        if (h->x1 >= 0 && h->x0 < aq->width)       /* ekrandan tashqaridagisi kerak emas */
+            halo_count++;
+    }
+}
+
+/* (row, x) qaysi hodisa maydoni ichida: rang yoki -1 */
+static int halo_at(int row, int x)
+{
+    for (int i = 0; i < halo_count; i++)
+        if (row >= halos[i].y0 && row <= halos[i].y1 && x >= halos[i].x0 && x <= halos[i].x1)
+            return halos[i].color;
+    return -1;
+}
+
+/* (row, x) katakdagi suv fon rangi: hodisa maydoni > nur > gradient */
 static int water_bg(const aquarium_t *aq, int row, int x)
 {
     int layer = water_layer(aq, row);
+    int halo = halo_at(row, x);
 
+    if (halo >= 0)
+        return halo;
     if (use_256 && in_light_ray(aq, row, x))
         return C_RAY0 + layer;
     return C_WATER0 + layer;
@@ -254,8 +311,11 @@ static void draw_water_cell(const aquarium_t *aq, int row, int x)
     int   layer = water_layer(aq, row);
     float c = ray_coverage(aq, row, x);
     int   y = aq_top + row;
+    int   halo = halo_at(row, x);
 
-    if (c >= 0.75f)
+    if (halo >= 0)
+        put_cell(y, x, L' ', C_WATER0, halo, 0);                       /* hodisa maydoni */
+    else if (c >= 0.75f)
         put_cell(y, x, L' ', C_WATER0, C_RAY0 + layer, 0);            /* to'liq nur */
     else if (use_unicode && c >= 0.4f)
         put_cell(y, x, L'▒', C_RAY0 + layer, C_WATER0 + layer, 0);    /* yarim */
@@ -286,6 +346,7 @@ static void draw_water(const aquarium_t *aq)
     int water_rows = aq->height - SAND_ROWS;
 
     update_rays(aq);
+    update_halos(aq);
     for (int x = 0; x < aq->width; x++)
         draw_wave_cell(aq, x);
     for (int row = 1; row < water_rows; row++) {
@@ -503,8 +564,9 @@ static int label_fits(const aquarium_t *aq, const char *busy, int row, int x, in
 static int draw_label(const aquarium_t *aq, char *busy, const fish_t *f, int selected)
 {
     char text[LABEL_LEN + 16];
-    int  is_new = f->new_timer > 0.0f;
-    int  prefix = is_new ? 2 : 0;                    /* "★ " uchun 2 katak */
+    int  is_dead = (f->mode == FISH_DYING);
+    int  is_new = !is_dead && f->new_timer > 0.0f;
+    int  prefix = (is_new || is_dead) ? 2 : 0;       /* "★ " yoki "× " uchun 2 katak */
     int  len, x, row;
 
     if (selected)
@@ -520,17 +582,18 @@ static int draw_label(const aquarium_t *aq, char *busy, const fish_t *f, int sel
         row = (int)lroundf(f->y) + fish_height(f);   /* joy yo'q — ostida */
     if (row < 1 || row >= aq->height - SAND_ROWS)
         return 0;
-    if (!selected && !is_new && !label_fits(aq, busy, row, x, len))
+    if (!selected && !is_new && !is_dead && !label_fits(aq, busy, row, x, len))
         return 0;
 
     for (int i = 0; i < len; i++) {
+        wchar_t mark = is_dead ? glyph(L'×', 'x') : glyph(L'★', '*');
         wchar_t ch = (i >= prefix) ? (wchar_t)(unsigned char)text[i - prefix]
-                   : (i == 0) ? glyph(L'★', '*') : L' ';
-        int     color = selected ? C_TITLE : is_new ? C_NEW : C_LABEL;
+                   : (i == 0) ? mark : L' ';
+        int     color = selected ? C_TITLE : (is_new || is_dead) ? C_NEW : C_LABEL;
 
         busy[row * aq->width + x + i] = 1;
         put_cell(aq_top + row, x + i, ch, color, water_bg(aq, row, x + i),
-                 (selected || is_new) ? A_BOLD : (f->layer == 0 ? A_DIM : 0));
+                 (selected || is_new || is_dead) ? A_BOLD : (f->layer == 0 ? A_DIM : 0));
     }
     return 1;
 }
@@ -574,12 +637,17 @@ static void draw_labels(const aquarium_t *aq)
             sel = &aq->fish[i];
     if (sel != NULL)
         draw_label(aq, busy_buf, sel, 1);
-    /* Yangi jarayonlar yorlig'i — tanlangandan keyin, boshqalardan oldin (ustuvor) */
-    for (int i = 0; i < aq->fish_count; i++)
-        if (aq->fish[i].new_timer > 0.0f && fish_is_selectable(&aq->fish[i]) && &aq->fish[i] != sel) {
-            draw_label(aq, busy_buf, &aq->fish[i], 0);
+    /* Yangi va tugagan jarayonlar yorlig'i — tanlangandan keyin, boshqalardan oldin (ustuvor) */
+    for (int i = 0; i < aq->fish_count; i++) {
+        const fish_t *f = &aq->fish[i];
+        int is_new  = f->new_timer > 0.0f && fish_is_selectable(f);
+        int is_dead = f->mode == FISH_DYING && !fish_is_gone(f);
+
+        if ((is_new || is_dead) && f != sel) {
+            draw_label(aq, busy_buf, f, 0);
             done[i] = 1;
         }
+    }
 
     for (int n = 0; n < aq->fish_count; n++) {
         int best = -1;
