@@ -1,2 +1,4 @@
 # Hamma matn fayllari LF bilan saqlanadi (WSL'dagi make va gcc uchun muhim)
 * text=auto eol=lf
+# Yig'ilgan kutubxona — ikkilik fayl
+*.a binary

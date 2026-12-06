@@ -18,21 +18,22 @@ ifeq ($(OS),Windows_NT)
     PROC_SRC   = src/proc_windows.c
     # psapi — GetProcessMemoryInfo, winmm — timeBeginPeriod (aniq Sleep)
     PROC_LIBS  = -lpsapi -lwinmm
-    # PDCurses MSYS2'da yo'q — o'rniga MinGW ncursesw (talaba qarori, PROGRESS.md)
-    CURSES_LIB = -lncursesw
+    # PDCurses o'zimiz yig'gan (third_party/pdcurses/README.md): Unicode + UTF-8
+    CFLAGS    += -Ithird_party/pdcurses/include -DPDC_WIDE -DPDC_FORCE_UTF8
+    CURSES_LIB = third_party/pdcurses/lib/libpdcurses.a
     TOOLS      = tools/baliq_tugish$(EXE)
 else
     # ---- Linux ----
     EXE        =
-    CFLAGS    += -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L
+    # NCURSES_WIDECHAR — ncurses'ning Unicode (keng belgi) funksiyalarini yoqadi
+    CFLAGS    += -D_DEFAULT_SOURCE -D_POSIX_C_SOURCE=200809L -DNCURSES_WIDECHAR=1
     PROC_SRC   = src/proc_linux.c
     PROC_LIBS  =
     CURSES_LIB = -lncursesw
     TOOLS      = tools/baliq_tugish tools/zombi
 endif
 
-# 1-bosqich: curses hali ishlatilmaydi. 3-bosqichda LDLIBS ga $(CURSES_LIB) qo'shiladi.
-LDLIBS = $(PROC_LIBS)
+LDLIBS = $(CURSES_LIB) $(PROC_LIBS)
 
 TARGET = akvarium$(EXE)
 SRC    = $(COMMON_SRC) $(PROC_SRC)
