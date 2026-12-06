@@ -29,7 +29,8 @@
 #define LOG_LINES            4     /* jurnalda ko'rinadigan hodisalar */
 #define LOG_HEIGHT           (LOG_LINES + 2)
 #define INFO_WIDTH           38    /* o'ngdagi ma'lumot paneli kengligi */
-#define INFO_HEIGHT          14
+#define INFO_HEIGHT          19
+#define HIST_LEN             28    /* ma'lumot panelidagi tarix grafigi: so'nggi 28 snapshot */
 
 /* ---- Baliq o'lchami darajalari (RSS chegaralari, KB) ---- */
 #define RSS_SMALL_KB         (10UL * 1024)    /* < 10 MB  — mayda */
@@ -54,6 +55,8 @@
 #define NEW_MARK_TIME        5.0f  /* yangi jarayon belgisi (yashil maydon, ★, miltillash) vaqti, s */
 #define NEW_BLINK_HZ         2.5f  /* yangi baliq miltillash chastotasi */
 #define NEW_EXTRA_MAX        10    /* -n limitidan tashqari ko'rsatiladigan yangi jarayonlar */
+#define SHOAL_RADIUS         6.0f  /* oila to'dasi: markazdan shuncha katakdan uzoqlashsa — qaytadi */
+#define SHOAL_PER_FISH       1.5f  /* katta oilada to'da kengroq: har baliqqa + shuncha katak */
 #define FAMILY_COLORS        6     /* oilalar uchun ranglar soni */
 #define MAX_FAMILY_DEPTH     64    /* PPID zanjiri bo'ylab ko'pi bilan qadam (sikldan himoya) */
 #define BACK_LAYER_EVERY     3     /* har 3 PID'dan biri orqa qatlamda: pid % 3 == 0 */

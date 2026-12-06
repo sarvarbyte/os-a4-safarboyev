@@ -589,6 +589,40 @@ static void remove_gone_fish(aquarium_t *aq)
     aq->fish_count = kept;
 }
 
+/* Oila to'dasi: bir oiladagi (bitta oila boshi) baliqlar birga suzadi.
+ * Har baliq uchun oilasining gorizontal markazi hisoblanadi; baliq markazdan
+ * radiusdan uzoqroqqa ketayotgan bo'lsa — orqaga buriladi. Natijada oila
+ * a'zolari bir joyda to'planib, haqiqiy baliqlar to'dasidek suzadi —
+ * jarayonlar daraxti (PPID) ko'zga ko'rinadi. */
+static void steer_shoals(aquarium_t *aq)
+{
+    for (int i = 0; i < aq->fish_count; i++) {
+        fish_t *f = &aq->fish[i];
+        float   sum = 0.0f, center, radius, offset;
+        int     n = 0;
+
+        if (f->mode != FISH_SWIMMING)
+            continue;
+        for (int j = 0; j < aq->fish_count; j++) {
+            const fish_t *g = &aq->fish[j];
+
+            if (g->family_pid == f->family_pid && fish_is_selectable(g)) {
+                sum += g->x + fish_width(g) / 2.0f;
+                n++;
+            }
+        }
+        if (n < 2)
+            continue;                                   /* yolg'iz baliq — erkin suzadi */
+        center = sum / n;
+        radius = SHOAL_RADIUS + SHOAL_PER_FISH * n;
+        if (radius > aq->width / 3.0f)
+            radius = aq->width / 3.0f;
+        offset = f->x + fish_width(f) / 2.0f - center;  /* > 0 — markazdan o'ngda */
+        if (offset * f->dir > radius)                   /* uzoqda va yana uzoqlashmoqda */
+            fish_turn_around(f);
+    }
+}
+
 /* Bir kadrlik animatsiya qadami (dt — o'tgan vaqt, s) */
 void aquarium_update(aquarium_t *aq, float dt)
 {
@@ -596,6 +630,7 @@ void aquarium_update(aquarium_t *aq, float dt)
 
     aq->time += dt;
     update_water_state(aq, dt);
+    steer_shoals(aq);
     aquarium_swim_area(aq, &area);
     for (int i = 0; i < aq->fish_count; i++)
         fish_update(&aq->fish[i], dt, &area);

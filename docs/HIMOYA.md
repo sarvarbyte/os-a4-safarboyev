@@ -57,6 +57,11 @@ Katak — eng kichik "piksel". Shuning uchun oraliq holatlar belgilar bilan beri
 ### 17b. Baliq chuqurligi va to'lqinlar nimani ko'rsatadi?
 Chuqurlik — jarayonning RSS'i, logarifmik shkalada: `k = (log RSS − log lo) / (log hi − log lo)`, 0 — tepa, 1 — tub (`fish.c: fish_depth_fraction`). `lo`/`hi` — ekrandagi eng kichik va eng katta baliq (`aquarium.c: update_depth_range`), shuning uchun baliqlar butun balandlikka taqsimlanadi. Logarifm kerak, chunki RSS 5 MB dan 2 GB gacha (400 barobar) farq qiladi — chiziqli shkalada bitta katta jarayon hammani tepaga siqib qo'yardi. Chap chetdagi chizg'ich xuddi shu formula bilan chiziladi. To'lqin kuchi — butun tizim CPU'si (50% da eng kuchli, `target_storm`), ~1 s da silliq o'zgaradi.
 
+### 17c. To'da, ota-bola chiziqlari va tarix grafigi qanday ishlaydi?
+- **To'da** (`aquarium.c: steer_shoals`): har kadrda har baliq uchun oilasi (bir xil `family_pid`) a'zolarining o'rtacha x koordinatasi hisoblanadi. Baliq markazdan `6 + 1.5 × a'zolar soni` katakdan uzoqda bo'lib, yana uzoqlashayotgan bo'lsa — orqaga buriladi. Murakkab "boids" algoritmi emas, bitta qoida.
+- **Chiziqlar** (`render.c: draw_family_links`): tanlangan jarayonning PPID'iga teng PID'li baliq — ota (sariq), PPID'i tanlangan PID'ga teng baliqlar — bolalar (moviy). Panelda "Bolalar: N ta (ekranda M)" — N snapshot'dagi hamma jarayonlardan sanaladi. Windows'da konsolli jarayonning bolalari orasida `conhost` ham chiqadi — bu haqiqiy bola jarayon.
+- **Tarix** (`fish.c: push_history`): har snapshot'da baliqqa RSS va CPU% qo'shiladi, 28 tadan oshsa eng eskisi chiqariladi (`memmove`). Grafik 8 darajali `▁..█` belgilar: RAM o'z min..max oralig'ida, CPU 0..max (kamida 10%).
+
 ### 18. Signal handler'da nima qilinadi va nega shuncha oz?
 Faqat `volatile sig_atomic_t` bayroq o'rnatiladi. Handler istalgan joyda (masalan `malloc` ichida) chaqirilishi mumkin, shuning uchun unda faqat async-signal-safe ishlar qilish mumkin. Chiqish asosiy siklda bayroqni ko'rib, `endwin()` bilan toza bajariladi.
 

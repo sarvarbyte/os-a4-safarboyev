@@ -133,6 +133,9 @@ Makefile maqsadlari: `make`, `make tools`, `make run`, `make list` (`./akvarium 
 | Ko'k-oq rang + `*` | muzlatilgan jarayon (`SIGSTOP`, holat `T`) |
 | `»┼┼┼°▶` kulrang skelet | zombi (holat `Z`): qumga cho'kib yotadi |
 | **Chuqurlik** | RAM (logarifmik): eng kichik baliq tepada, eng katta tubda. Chap chetdagi chizg'ich (`├ 50 MB`, `├ 100 MB` ...) ekrandagi baliqlarga moslashadi |
+| **To'da** | bir oiladagi jarayonlar (bitta oila boshi) baliqlar to'dasidek birga suzadi — jarayonlar daraxti ko'rinadi |
+| Nuqtali chiziqlar `· · ·` | tanlangan baliqdan: **sariq** — otasiga (PPID), **moviy** — bolalariga |
+| Ma'lumot panelidagi `▁▃▅█` | so'nggi ~28 s dagi RAM va CPU tarixi (xotira sizishi — o'suvchi zinapoya) |
 | **To'lqinlar** | butun tizim CPU yuklamasi: tinch → mayda to'lqin; yuklansa → tez va ko'pikli (`≈`) |
 | **Yashil maydon** + miltillovchi baliq + `★ nom` | yangi jarayon (`fork`/`exec`): 5 s davomida, kichik bo'lsa ham ko'rsatiladi |
 | **Qizil maydon** + ag'darilgan baliq (ko'zi `x`) + `× nom` | jarayon tugadi: yuzaga qalqib chiqib yo'qolguncha |

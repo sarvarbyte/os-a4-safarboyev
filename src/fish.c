@@ -148,6 +148,19 @@ static float target_speed(const fish_t *f)
     return v;
 }
 
+/* Tarixga yangi o'lchovni qo'shadi; to'lsa eng eskisi chiqarib yuboriladi */
+static void push_history(fish_t *f, const proc_info_t *p)
+{
+    if (f->hist_len == HIST_LEN) {
+        memmove(f->cpu_hist, f->cpu_hist + 1, sizeof(f->cpu_hist[0]) * (HIST_LEN - 1));
+        memmove(f->rss_hist, f->rss_hist + 1, sizeof(f->rss_hist[0]) * (HIST_LEN - 1));
+        f->hist_len--;
+    }
+    f->cpu_hist[f->hist_len] = (float)p->cpu_percent;
+    f->rss_hist[f->hist_len] = p->rss_kb;
+    f->hist_len++;
+}
+
 /* RAM'ga qarab nisbiy chuqurlik: 0 — eng tepa (lo_kb), 1 — eng tub (hi_kb).
  * Shkala logarifmik: 10 MB -> 100 MB va 100 MB -> 1 GB bir xil masofada —
  * aks holda bitta 2 GB'lik jarayon hamma boshqalarni tepaga siqib qo'yardi.
@@ -181,6 +194,7 @@ void fish_init(fish_t *f, const proc_info_t *p, int family, int family_pid,
 {
     memset(f, 0, sizeof(*f));
     f->info       = *p;
+    push_history(f, p);
     f->family     = family;
     f->family_pid = family_pid;
     /* Qatlam PID'dan deterministik: har safar bir xil jarayon bir xil qatlamda */
@@ -217,6 +231,7 @@ void fish_set_info(fish_t *f, const proc_info_t *p)
     fish_size_t new_size = fish_size_from_rss(p->rss_kb);
 
     f->info = *p;
+    push_history(f, p);
     if (new_size != f->size) {
         f->prev_size  = f->size;
         f->size       = new_size;
@@ -231,6 +246,14 @@ void fish_mark_new(fish_t *f, const swim_area_t *area)
     f->new_timer = NEW_MARK_TIME;
     if (f->mode == FISH_ENTERING)
         f->x = (f->dir > 0) ? (float)-fish_width(f) : (float)area->width;
+}
+
+/* Orqaga burilish (masalan, oila to'dasidan uzoqlashganda). Allaqachon burilayotgan,
+ * qotgan yoki kirib kelayotgan baliq burilmaydi. */
+void fish_turn_around(fish_t *f)
+{
+    if (f->mode == FISH_SWIMMING && f->turn_timer <= 0.0f && f->speed > 0.05f)
+        f->turn_timer = TURN_TIME;
 }
 
 /* Jarayon tugadi: baliq o'lim animatsiyasini boshlaydi */

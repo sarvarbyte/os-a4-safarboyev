@@ -24,7 +24,7 @@ enum {
     C_FAM0, C_FAM1, C_FAM2, C_FAM3, C_FAM4, C_FAM5,
     C_DIM0, C_DIM1, C_DIM2, C_DIM3, C_DIM4, C_DIM5,
     C_ICE, C_ICE_MARK, C_ZOMBIE, C_LABEL,
-    C_NEW, C_NEW_FISH, C_HALO_NEW, C_HALO_DEAD, C_SCALE,
+    C_NEW, C_NEW_FISH, C_HALO_NEW, C_HALO_DEAD, C_SCALE, C_LINK_PARENT, C_LINK_CHILD,
     C_PANEL_BG, C_PANEL_FG, C_BORDER, C_TITLE, C_GOOD, C_BAD, C_WARN, C_BAR_EMPTY, C_MUTED,
     C_INTRO0, C_INTRO1,
     C_COUNT
@@ -43,6 +43,7 @@ static const short PALETTE_256[C_COUNT] = {
     123, 231, 248, 252,                /* muz, muz belgisi, zombi, yorliq */
     231, 231, 28, 124,                 /* yangi/tugagan jarayon: oq yorliq va miltillash, yashil va qizil maydon */
     152,                               /* chuqurlik (RAM) o'lchov chizig'i */
+    220, 159,                          /* tanlangan baliqdan: otasiga (sariq) va bolalariga (moviy) chiziq */
     235, 252, 74, 220, 77, 203, 220, 240, 245,   /* panellar */
     226, 214,                          /* intro */
 };
@@ -58,7 +59,7 @@ static const short PALETTE_8[C_COUNT] = {
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
     COLOR_CYAN, COLOR_WHITE, COLOR_WHITE, COLOR_WHITE,
-    COLOR_WHITE, COLOR_WHITE, COLOR_GREEN, COLOR_RED, COLOR_CYAN,
+    COLOR_WHITE, COLOR_WHITE, COLOR_GREEN, COLOR_RED, COLOR_CYAN, COLOR_YELLOW, COLOR_CYAN,
     COLOR_BLACK, COLOR_WHITE, COLOR_CYAN, COLOR_YELLOW, COLOR_GREEN, COLOR_RED, COLOR_YELLOW,
     COLOR_WHITE, COLOR_WHITE,
     COLOR_YELLOW, COLOR_YELLOW,
@@ -558,6 +559,61 @@ static void draw_all_fish(const aquarium_t *aq)
         draw_fish(aq, selected, 1);
 }
 
+/* ---------------------------- Ota-bola chiziqlari ---------------------------- */
+
+/* Tanlangan baliq (yo'q bo'lsa NULL) */
+static const fish_t *selected_fish(const aquarium_t *aq)
+{
+    for (int i = 0; i < aq->fish_count; i++)
+        if (aq->fish[i].info.pid == aq->selected_pid && fish_is_selectable(&aq->fish[i]))
+            return &aq->fish[i];
+    return NULL;
+}
+
+/* (x0, y0) dan (x1, y1) gacha nuqtali chiziq: uzunroq o'q bo'ylab har ikkinchi katakka "·" */
+static void draw_dotted_line(const aquarium_t *aq, float x0, float y0, float x1, float y1, int color)
+{
+    float dx = x1 - x0, dy = y1 - y0;
+    int   steps = (int)fmaxf(fabsf(dx), fabsf(dy));
+
+    for (int i = 1; i < steps; i += 2) {
+        float t = (float)i / (float)steps;
+        int   x = (int)lroundf(x0 + dx * t), row = (int)lroundf(y0 + dy * t);
+
+        if (row >= 1 && row < aq->height - SAND_ROWS && x >= 0 && x < aq->width)
+            put_cell(aq_top + row, x, glyph(L'·', '.'), color, water_bg(aq, row, x), A_BOLD);
+    }
+}
+
+/* Tanlangan baliqdan otasiga (sariq) va bolalariga (moviy) chiziq tortadi —
+ * jarayonlar daraxtining shu bo'lagi (PPID bog'lanishi) ko'rinadi.
+ * Baliqlardan oldin chiziladi, shuning uchun baliqlar chiziq ustida suzadi. */
+static void draw_family_links(const aquarium_t *aq)
+{
+    const fish_t *sel = selected_fish(aq);
+    float         sx, sy;
+
+    if (sel == NULL)
+        return;
+    sx = sel->x + fish_width(sel) / 2.0f;
+    sy = sel->y + (fish_height(sel) - 1) / 2.0f;
+    for (int i = 0; i < aq->fish_count; i++) {
+        const fish_t *g = &aq->fish[i];
+        int           color;
+
+        if (g == sel || !fish_is_selectable(g))
+            continue;
+        if (g->info.pid == sel->info.ppid)
+            color = C_LINK_PARENT;                      /* ota */
+        else if (g->info.ppid == sel->info.pid)
+            color = C_LINK_CHILD;                       /* bola */
+        else
+            continue;
+        draw_dotted_line(aq, sx, sy, g->x + fish_width(g) / 2.0f,
+                         g->y + (fish_height(g) - 1) / 2.0f, color);
+    }
+}
+
 /* ---------------------------- Yorliqlar ---------------------------- */
 
 /* Yorliq joyi bo'shmi (busy — band kataklar xaritasi) */
@@ -845,12 +901,83 @@ static void info_line(int y, int x, const char *key, const char *value, int valu
 }
 
 /* O'ngdagi ma'lumot paneli: tanlangan jarayon haqida hamma narsa */
+/* Jarayonning bolalari (PPID == pid): hammasi va ekranda baliq bo'lib turganlari */
+static void count_children(const aquarium_t *aq, int pid, int *all, int *on_screen)
+{
+    *all = *on_screen = 0;
+    for (int i = 0; i < aq->procs.count; i++)
+        if (aq->procs.items[i].ppid == pid && aq->procs.items[i].pid != pid)
+            (*all)++;
+    for (int i = 0; i < aq->fish_count; i++)
+        if (aq->fish[i].info.ppid == pid && aq->fish[i].info.pid != pid &&
+            fish_is_selectable(&aq->fish[i]))
+            (*on_screen)++;
+}
+
+/* Mini-grafik (sparkline): har qiymat bitta katak, 8 balandlik darajasi ▁..█.
+ * Eng yangi qiymat o'ngda; tarix hali to'lmagan bo'lsa, chap tomoni bo'sh. */
+static void draw_sparkline(int y, int x, const float *v, int n, float lo, float hi, int color)
+{
+    static const wchar_t bars[] = L"▁▂▃▄▅▆▇█";
+    static const char    ascii[] = "_.-=+*#@";
+
+    for (int i = 0; i < HIST_LEN; i++) {
+        int     idx = i - (HIST_LEN - n);
+        wchar_t ch = L' ';
+
+        if (idx >= 0) {
+            float k = hi > lo ? (v[idx] - lo) / (hi - lo) : 0.0f;
+            int   level = (int)(k * 7.999f);
+
+            if (level < 0) level = 0;
+            if (level > 7) level = 7;
+            ch = use_unicode ? bars[level] : (wchar_t)ascii[level];
+        }
+        put_cell(y, x + i, ch, color, C_PANEL_BG, 0);
+    }
+}
+
+/* Ma'lumot panelidagi tarix bo'limi: so'nggi HIST_LEN snapshot RAM va CPU grafigi.
+ * RAM o'zining min..max oralig'ida (xotira sizishi — o'suvchi zinapoya),
+ * CPU esa 0..max (kamida 10%) — kichik tebranish katta ko'rinmasin. */
+static void draw_history(int y, int ix, const aquarium_t *aq, const fish_t *f)
+{
+    float         rss[HIST_LEN], cpu_max = 10.0f, rss_lo, rss_hi;
+    char          buf[96], lo_text[32], hi_text[32];
+    unsigned long lo = f->rss_hist[0], hi = f->rss_hist[0];
+
+    for (int i = 0; i < f->hist_len; i++) {
+        rss[i] = (float)f->rss_hist[i];
+        if (f->rss_hist[i] < lo) lo = f->rss_hist[i];
+        if (f->rss_hist[i] > hi) hi = f->rss_hist[i];
+        if (f->cpu_hist[i] > cpu_max) cpu_max = f->cpu_hist[i];
+    }
+    /* RAM deyarli o'zgarmasa (1 MB dan kam), grafik o'rtada tekis chiziq */
+    rss_lo = (float)lo;
+    rss_hi = (hi - lo < 1024) ? rss_lo : (float)hi;
+    if (rss_hi == rss_lo) {
+        rss_lo -= 1.0f;
+        rss_hi += 1.0f;
+    }
+    snprintf(buf, sizeof(buf), "Tarix: so'nggi %.0f s", f->hist_len * aq->cfg->interval);
+    put_text(y, ix, buf, INFO_WIDTH - 4, C_MUTED, C_PANEL_BG, 0);
+    put_text(y + 1, ix, "RAM", 4, C_MUTED, C_PANEL_BG, 0);
+    draw_sparkline(y + 1, ix + 5, rss, f->hist_len, rss_lo, rss_hi, C_GOOD);
+    put_text(y + 2, ix, "CPU", 4, C_MUTED, C_PANEL_BG, 0);
+    draw_sparkline(y + 2, ix + 5, f->cpu_hist, f->hist_len, 0.0f, cpu_max, C_WARN);
+    format_kb(lo_text, sizeof(lo_text), lo);
+    format_kb(hi_text, sizeof(hi_text), hi);
+    snprintf(buf, sizeof(buf), "RAM %s..%s  CPU max %.0f%%", lo_text, hi_text, cpu_max);
+    put_text(y + 3, ix, buf, INFO_WIDTH - 4, C_MUTED, C_PANEL_BG, 0);
+}
+
 static void draw_info(const aquarium_t *aq)
 {
     const fish_t      *f = NULL;
     const proc_info_t *head;
     char               buf[96], mem[32];
     int                x = COLS - INFO_WIDTH, y = aq_top, ix = x + 2;
+    int                children, on_screen;
     double             ram_frac;
 
     for (int i = 0; i < aq->fish_count; i++)
@@ -869,6 +996,9 @@ static void draw_info(const aquarium_t *aq)
     info_line(y + 3, ix, "Oila boshi:", buf, C_FAM0 + f->family);
     info_line(y + 4, ix, "Holat:", state_name(f->info.state),
               f->info.state == PS_STOPPED ? C_ICE : f->info.state == PS_ZOMBIE ? C_ZOMBIE : C_GOOD);
+    count_children(aq, f->info.pid, &children, &on_screen);
+    snprintf(buf, sizeof(buf), "%d ta (ekranda %d)", children, on_screen);
+    info_line(y + 5, ix, "Bolalar:", buf, C_LINK_CHILD);
 
     ram_frac = aq->mem_total_kb ? (double)f->info.rss_kb / aq->mem_total_kb : 0.0;
     format_kb(mem, sizeof(mem), f->info.rss_kb);
@@ -881,10 +1011,12 @@ static void draw_info(const aquarium_t *aq)
     snprintf(buf, sizeof(buf), "%.1f%%", f->info.cpu_percent);
     put_text(y + 7, ix + 20, buf, INFO_WIDTH - 24, C_PANEL_FG, C_PANEL_BG, A_BOLD);
 
-    snprintf(buf, sizeof(buf), "%d", f->info.threads);            info_line(y + 9, ix, "Thread'lar:", buf, C_PANEL_FG);
-    info_line(y + 10, ix, "Egasi:", f->info.is_mine ? "siz" : "boshqa / tizim",
+    draw_history(y + 8, ix, aq, f);
+
+    snprintf(buf, sizeof(buf), "%d", f->info.threads);            info_line(y + 13, ix, "Thread'lar:", buf, C_PANEL_FG);
+    info_line(y + 14, ix, "Egasi:", f->info.is_mine ? "siz" : "boshqa / tizim",
               f->info.is_mine ? C_GOOD : C_WARN);
-    info_line(y + 11, ix, "Qatlam:", f->layer ? "oldingi" : "orqa", C_PANEL_FG);
+    info_line(y + 15, ix, "Qatlam:", f->layer ? "oldingi" : "orqa", C_PANEL_FG);
     put_text(y + INFO_HEIGHT - 2, ix, "[k] tugatish [s] muzlatish [c] davom", INFO_WIDTH - 4,
              C_MUTED, C_PANEL_BG, 0);
 }
@@ -956,6 +1088,7 @@ void render_frame(const aquarium_t *aq, const view_t *view)
     draw_sand(aq);
     draw_plants(aq);
     draw_bubbles(aq);
+    draw_family_links(aq);
     draw_all_fish(aq);
     draw_labels(aq);
     draw_depth_scale(aq);
