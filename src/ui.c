@@ -6,9 +6,12 @@
 
 #include <curses.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "snapshot.h"
+
+#define KILL_CHECK_DELAY 2.0   /* SIGTERM'dan keyin shuncha soniyada tirikligini tekshiramiz */
 
 /* UI holatini boshlang'ich qiymatlarga keltiradi */
 void ui_init(ui_t *ui)
@@ -16,6 +19,210 @@ void ui_init(ui_t *ui)
     memset(ui, 0, sizeof(*ui));
     ui->view.speed_factor = 1.0f;
 }
+
+/* So'rov rejimiga o'tadi va pastdagi oynada matnni ko'rsatadi */
+static void set_prompt(ui_t *ui, ui_mode_t mode, const char *text)
+{
+    ui->mode = mode;
+    snprintf(ui->prompt, sizeof(ui->prompt), "%s", text);
+    ui->view.prompt = ui->prompt;
+}
+
+/* So'rovni yopib, oddiy rejimga qaytadi */
+static void clear_prompt(ui_t *ui)
+{
+    ui->mode = UI_NORMAL;
+    ui->view.prompt = NULL;
+}
+
+/* ---------------------------- Tanlash ---------------------------- */
+
+/* qsort uchun: baliqlarni chapdan o'ngga (x bo'yicha) tartiblash */
+static int compare_fish_x(const void *a, const void *b)
+{
+    const fish_t *fa = *(const fish_t *const *)a;
+    const fish_t *fb = *(const fish_t *const *)b;
+
+    if (fa->x != fb->x)
+        return (fa->x > fb->x) - (fa->x < fb->x);
+    return (fa->info.pid > fb->info.pid) - (fa->info.pid < fb->info.pid);
+}
+
+/* Keyingi (step = +1) yoki oldingi (step = -1) baliqni tanlaydi, chapdan o'ngga tartibda */
+static void select_step(aquarium_t *aq, int step)
+{
+    const fish_t **order = malloc(sizeof(*order) * (aq->fish_count ? aq->fish_count : 1));
+    int n = 0, cur = -1;
+
+    if (order == NULL)
+        return;
+    for (int i = 0; i < aq->fish_count; i++)
+        if (fish_is_selectable(&aq->fish[i]))
+            order[n++] = &aq->fish[i];
+    if (n > 0) {
+        qsort(order, n, sizeof(*order), compare_fish_x);
+        for (int i = 0; i < n; i++)
+            if (order[i]->info.pid == aq->selected_pid)
+                cur = i;
+        if (cur < 0)
+            cur = step > 0 ? 0 : n - 1;           /* hech narsa tanlanmagan — birinchisi */
+        else
+            cur = (cur + step + n) % n;           /* oxiridan keyin boshiga qaytadi */
+        aq->selected_pid = order[cur]->info.pid;
+    }
+    free(order);
+}
+
+/* Sichqoncha bosilgan joydagi baliqni tanlaydi (bo'sh joy bosilsa — tanlov olinadi) */
+static void handle_mouse(aquarium_t *aq)
+{
+    MEVENT ev;
+
+    if (getmouse(&ev) != OK)
+        return;
+    if (ev.bstate & (BUTTON1_CLICKED | BUTTON1_PRESSED))
+        aq->selected_pid = render_fish_at(aq, ev.y, ev.x);
+}
+
+/* Tanlangan baliq (yo'q bo'lsa NULL) */
+static fish_t *selected_fish(aquarium_t *aq)
+{
+    fish_t *f = aq->selected_pid ? aquarium_find_fish(aq, aq->selected_pid) : NULL;
+
+    return (f != NULL && fish_is_selectable(f)) ? f : NULL;
+}
+
+/* ---------------------------- Signallar ---------------------------- */
+
+/* Xavfsizlik qoidasi (TZ 5): PID 0 va 1, dasturning o'zi va uning otasi (terminal)
+ * himoyalangan. Qaytaradi: rad etish sababi yoki NULL (ruxsat). */
+static const char *protection_reason(const aquarium_t *aq, int pid)
+{
+    const proc_info_t *self = aquarium_find_proc(aq, proc_self_pid());
+
+    if (pid == 0 || pid == 1)
+        return "tizimning asosiy jarayoni";
+    if (pid == proc_self_pid())
+        return "bu akvariumning o'zi";
+    if (self != NULL && pid == self->ppid)
+        return "akvarium ishlayotgan terminal";
+    return NULL;
+}
+
+/* Amal ruxsat etilganmi; rad etilsa jurnalga sababini yozadi */
+static int action_allowed(aquarium_t *aq, const fish_t *f, const char *action)
+{
+    const char *why = protection_reason(aq, f->info.pid);
+
+    if (why == NULL)
+        return 1;
+    eventlog_add(&aq->log, EV_ERROR, "Rad etildi: %s %s (PID %d) - %s",
+                 f->info.name, action, f->info.pid, why);
+    return 0;
+}
+
+/* Platforma amalining natijasini jurnalga yozadi; muvaffaqiyatli bo'lsa 1 qaytaradi */
+static int log_result(aquarium_t *aq, int status, const fish_t *f, const char *done_text)
+{
+    if (status != 0) {
+        eventlog_add(&aq->log, EV_ERROR, "%s", proc_last_error());   /* masalan "Ruxsat yo'q: ..." */
+        return 0;
+    }
+    eventlog_add(&aq->log, EV_SIGNAL, "%s: %s (PID %d)", done_text, f->info.name, f->info.pid);
+    sampler_request_now();                       /* natija tezroq ko'rinsin */
+    return 1;
+}
+
+/* k: tasdiqlash so'rovini ochadi */
+static void ask_kill(ui_t *ui, aquarium_t *aq)
+{
+    fish_t *f = selected_fish(aq);
+    char    text[160];
+
+    if (f == NULL || !action_allowed(aq, f, "tugatish"))
+        return;
+    ui->target_pid = f->info.pid;
+    snprintf(ui->target_name, sizeof(ui->target_name), "%s", f->info.name);
+    snprintf(text, sizeof(text), "%s (PID %d) tugatilsinmi? [y/n]", f->info.name, f->info.pid);
+    set_prompt(ui, UI_CONFIRM_KILL, text);
+}
+
+/* s / c: muzlatish yoki davom ettirish (SIGSTOP/SIGCONT yoki Suspend/ResumeThread) */
+static void suspend_or_resume(aquarium_t *aq, int suspend)
+{
+    fish_t *f = selected_fish(aq);
+
+    if (f == NULL)
+        return;
+    if (suspend) {
+        if (action_allowed(aq, f, "muzlatish") &&
+            log_result(aq, proc_suspend(f->info.pid), f, "muzlatildi"))
+            f->info.state = PS_STOPPED;          /* baliq darhol qotadi */
+    } else if (log_result(aq, proc_resume(f->info.pid), f, "davom ettirildi")) {
+        f->info.state = PS_SLEEPING;
+    }
+}
+
+/* Tasdiqlash oynasidagi javob (y/n) */
+static void handle_confirm_key(ui_t *ui, aquarium_t *aq, int ch, double now)
+{
+    fish_t tmp;
+
+    memset(&tmp, 0, sizeof(tmp));
+    tmp.info.pid = ui->target_pid;
+    snprintf(tmp.info.name, sizeof(tmp.info.name), "%s", ui->target_name);
+
+    if (ch == 'y' || ch == 'Y') {
+        if (ui->mode == UI_CONFIRM_KILL) {
+            if (log_result(aq, proc_kill(ui->target_pid), &tmp, "tugatish signali yuborildi")) {
+                ui->kill_pid = ui->target_pid;       /* 2 s dan keyin tirikligini tekshiramiz */
+                ui->kill_sent_at = now;
+            }
+        } else {
+            log_result(aq, proc_force_kill(ui->target_pid), &tmp, "majburan tugatildi");
+        }
+        clear_prompt(ui);
+    } else if (ch == 'n' || ch == 'N' || ch == 27) {
+        clear_prompt(ui);
+    }
+}
+
+/* ---------------------------- Filtr ---------------------------- */
+
+/* "/" bosilganda: filtr kiritish rejimi */
+static void start_filter(ui_t *ui, const config_t *cfg)
+{
+    snprintf(ui->filter_edit, sizeof(ui->filter_edit), "%s", cfg->filter);
+    ui->mode = UI_FILTER;
+    snprintf(ui->prompt, sizeof(ui->prompt), "Filtr (nom): %s_", ui->filter_edit);
+    ui->view.prompt = ui->prompt;
+}
+
+/* Filtr matnini tahrirlash: harflar, Backspace, Enter (qo'llash), Esc (bekor qilish) */
+static void handle_filter_key(ui_t *ui, config_t *cfg, int ch)
+{
+    size_t len = strlen(ui->filter_edit);
+
+    if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
+        snprintf(cfg->filter, sizeof(cfg->filter), "%s", ui->filter_edit);  /* bo'sh — filtr yo'q */
+        clear_prompt(ui);
+        sampler_request_now();
+        return;
+    }
+    if (ch == 27) {
+        clear_prompt(ui);
+        return;
+    }
+    if ((ch == KEY_BACKSPACE || ch == 8 || ch == 127) && len > 0) {
+        ui->filter_edit[len - 1] = '\0';
+    } else if (ch >= 32 && ch < 127 && len + 1 < sizeof(ui->filter_edit)) {
+        ui->filter_edit[len] = (char)ch;
+        ui->filter_edit[len + 1] = '\0';
+    }
+    snprintf(ui->prompt, sizeof(ui->prompt), "Filtr (nom): %s_", ui->filter_edit);
+}
+
+/* ---------------------------- Tugmalar ---------------------------- */
 
 /* Animatsiya tezligini o'zgartiradi (+/-), chegaralar ichida */
 static void change_speed(ui_t *ui, float factor)
@@ -27,51 +234,82 @@ static void change_speed(ui_t *ui, float factor)
     ui->view.speed_factor = s;
 }
 
-/* Oddiy rejimdagi tugmalar */
-static void handle_normal_key(ui_t *ui, int ch)
+/* Ko'rinishga ta'sir qiluvchi sozlamalar: u, K, o (yangi snapshot so'raladi) */
+static int handle_view_toggle(config_t *cfg, int ch)
 {
+    if (ch == 'u')
+        cfg->only_mine = !cfg->only_mine;
+    else if (ch == 'K')
+        cfg->show_kernel = !cfg->show_kernel;
+    else if (ch == 'o')
+        cfg->sort_mode = (cfg->sort_mode == SORT_BY_RSS) ? SORT_BY_CPU : SORT_BY_RSS;
+    else
+        return 0;
+    sampler_request_now();
+    return 1;
+}
+
+/* Oddiy rejimdagi tugmalar */
+static void handle_normal_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch)
+{
+    if (handle_view_toggle(cfg, ch))
+        return;
     switch (ch) {
-    case 'q': case 'Q':
-        ui->quit = 1;
+    case 'q': case 'Q':           ui->quit = 1; break;
+    case KEY_RIGHT: case '\t':    select_step(aq, +1); break;
+    case KEY_LEFT: case KEY_BTAB: select_step(aq, -1); break;
+    case KEY_MOUSE:               handle_mouse(aq); break;
+    case '\n': case '\r': case KEY_ENTER:
+        if (aq->selected_pid == 0)
+            select_step(aq, +1);
+        ui->view.show_info = !ui->view.show_info;
         break;
+    case 'k':                     ask_kill(ui, aq); break;
+    case 's':                     suspend_or_resume(aq, 1); break;
+    case 'c':                     suspend_or_resume(aq, 0); break;
+    case '/':                     start_filter(ui, cfg); break;
+    case '+': case '=':           change_speed(ui, 1.25f); break;
+    case '-': case '_':           change_speed(ui, 0.8f); break;
     case 'p':
         ui->view.paused = !ui->view.paused;
-        sampler_set_paused(ui->view.paused);   /* pauzada snapshot ham olinmaydi */
+        sampler_set_paused(ui->view.paused);    /* pauzada snapshot ham olinmaydi */
         break;
-    case '+': case '=':
-        change_speed(ui, 1.25f);
-        break;
-    case '-': case '_':
-        change_speed(ui, 0.8f);
-        break;
-    case 'h': case 'H': case '?':
-        ui->view.show_help = !ui->view.show_help;
-        break;
-    case 27:                                     /* Esc — oynalarni yopish */
-        ui->view.show_help = 0;
-        break;
-    default:
-        break;
+    case 'h': case 'H': case '?': ui->view.show_help = !ui->view.show_help; break;
+    case 27:                      ui->view.show_help = 0; ui->view.show_info = 0; break;
+    default:                      break;
     }
 }
 
-/* Bitta tugmani qayta ishlaydi */
+/* Bitta tugmani joriy rejimga qarab qayta ishlaydi */
 void ui_handle_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch, double now)
 {
-    (void)aq;
-    (void)cfg;
-    (void)now;
     if (ch == 3) {                               /* Ctrl+C (raw rejimda tugma sifatida keladi) */
         ui->quit = 1;
         return;
     }
-    handle_normal_key(ui, ch);
+    switch (ui->mode) {
+    case UI_CONFIRM_KILL:
+    case UI_CONFIRM_FORCE: handle_confirm_key(ui, aq, ch, now); break;
+    case UI_FILTER:        handle_filter_key(ui, cfg, ch); break;
+    default:               handle_normal_key(ui, aq, cfg, ch); break;
+    }
 }
 
-/* Har kadrda chaqiriladi: vaqtga bog'liq UI ishlari (6-bosqichda kengayadi) */
+/* Har kadrda chaqiriladi: SIGTERM'dan 2 s keyin jarayon hali tirik bo'lsa —
+ * SIGKILL taklif qilinadi (TZ 3.1). SIGTERM'ni jarayon ushlab, e'tiborsiz qoldirishi mumkin. */
 void ui_tick(ui_t *ui, aquarium_t *aq, double now)
 {
-    (void)ui;
-    (void)aq;
-    (void)now;
+    const proc_info_t *p;
+    char               text[160];
+
+    if (ui->kill_pid == 0 || now - ui->kill_sent_at < KILL_CHECK_DELAY || ui->mode != UI_NORMAL)
+        return;
+    p = aquarium_find_proc(aq, ui->kill_pid);
+    if (p != NULL && strcmp(p->name, ui->target_name) == 0 && p->state != PS_ZOMBIE) {
+        ui->target_pid = ui->kill_pid;
+        snprintf(text, sizeof(text), "%s (PID %d) hali tirik. Majburan tugatilsinmi (SIGKILL)? [y/n]",
+                 p->name, p->pid);
+        set_prompt(ui, UI_CONFIRM_FORCE, text);
+    }
+    ui->kill_pid = 0;
 }

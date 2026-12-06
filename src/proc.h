@@ -51,6 +51,9 @@ int  proc_cpu_count(void);
 
 /* ---- TZ 2.2 interfeysiga qo'shimchalar (sababi PROGRESS.md da) ---- */
 
+/* Majburiy tugatish (Linux: SIGKILL — ushlab bo'lmaydi; Windows: TerminateProcess); 0 = OK */
+int    proc_force_kill(int pid);
+
 /* Tizimdagi umumiy va bo'sh fizik xotira, KB; 0 = OK */
 int    proc_memory_info(unsigned long *total_kb, unsigned long *avail_kb);
 

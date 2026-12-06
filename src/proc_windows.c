@@ -371,6 +371,12 @@ int proc_kill(int pid)
     return ok ? 0 : -1;
 }
 
+/* Windows'da TerminateProcess allaqachon majburiy — alohida "SIGKILL" yo'q */
+int proc_force_kill(int pid)
+{
+    return proc_kill(pid);
+}
+
 /* Jarayonning hamma thread'larini muzlatadi yoki davom ettiradi.
  * Qaytaradi: muvaffaqiyatli o'zgartirilgan thread'lar soni; *err — oxirgi xato kodi. */
 static int change_threads(int pid, int suspend, DWORD *err)

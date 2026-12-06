@@ -21,7 +21,8 @@ ifeq ($(OS),Windows_NT)
     # -static: libwinpthread-1.dll exe ichiga kiradi — MSYS2'siz terminaldan ham ishlaydi
     LDFLAGS   += -static
     # PDCurses o'zimiz yig'gan (third_party/pdcurses/README.md): Unicode + UTF-8
-    CFLAGS    += -Ithird_party/pdcurses/include -DPDC_WIDE -DPDC_FORCE_UTF8
+    # PDC_NCMOUSE — getmouse() ncurses bilan bir xil ko'rinishda (sichqoncha kodi bitta)
+    CFLAGS    += -Ithird_party/pdcurses/include -DPDC_WIDE -DPDC_FORCE_UTF8 -DPDC_NCMOUSE
     CURSES_LIB = third_party/pdcurses/lib/libpdcurses.a
     TOOLS      = tools/baliq_tugish$(EXE)
 else

@@ -330,6 +330,12 @@ int proc_kill(int pid)
     return send_signal(pid, SIGTERM, "tugatish");
 }
 
+/* SIGKILL — kernel jarayonni darhol o'chiradi; uni ushlab ham, e'tiborsiz qoldirib ham bo'lmaydi */
+int proc_force_kill(int pid)
+{
+    return send_signal(pid, SIGKILL, "majburan tugatish");
+}
+
 /* SIGSTOP — jarayonni to'xtatadi; uni ushlab ham, e'tiborsiz qoldirib ham bo'lmaydi */
 int proc_suspend(int pid)
 {

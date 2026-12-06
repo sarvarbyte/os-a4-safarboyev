@@ -194,6 +194,10 @@ static void curses_start(void)
     keypad(stdscr, TRUE);   /* strelkalar KEY_LEFT kabi keladi */
     nodelay(stdscr, TRUE);  /* getch() kutmaydi: tugma yo'q bo'lsa ERR */
     curs_set(0);            /* kursor yashiriladi (TZ 4.4) */
+    mousemask(BUTTON1_CLICKED | BUTTON1_PRESSED, NULL);   /* sichqoncha (bo'lmasa — e'tiborsiz) */
+#ifndef PDCURSES
+    set_escdelay(25);       /* ncurses Esc'ni standart 1 s kutadi — javob < 50 ms bo'lsin */
+#endif
 }
 
 /* Terminal o'lchami o'zgardi: curses va akvariumni yangi o'lchamga moslaydi */

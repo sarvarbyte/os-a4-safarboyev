@@ -108,7 +108,8 @@ static void put_cell(int y, int x, wchar_t ch, int fg_id, int bg_id, attr_t attr
     mvadd_wch(y, x, &cc);
 }
 
-/* ASCII matnni max_w katakdan oshirmay chizadi; qaytaradi: chizilgan kenglik */
+/* ASCII matnni max_w katakdan oshirmay chizadi; qaytaradi: chizilgan kenglik.
+ * Matnlar ataylab faqat ASCII (o'zbekcha apostrof ham ASCII '); boshqa bayt '?' bo'ladi. */
 static int put_text(int y, int x, const char *s, int max_w, int fg_id, int bg_id, attr_t attr)
 {
     int n = 0;
@@ -677,7 +678,7 @@ static void draw_info(const aquarium_t *aq)
     put_text(y + 7, ix + 20, buf, INFO_WIDTH - 24, C_PANEL_FG, C_PANEL_BG, A_BOLD);
 
     snprintf(buf, sizeof(buf), "%d", f->info.threads);            info_line(y + 9, ix, "Thread'lar:", buf, C_PANEL_FG);
-    info_line(y + 10, ix, "Egasi:", f->info.is_mine ? "siz (joriy foydalanuvchi)" : "boshqa / tizim",
+    info_line(y + 10, ix, "Egasi:", f->info.is_mine ? "siz" : "boshqa / tizim",
               f->info.is_mine ? C_GOOD : C_WARN);
     info_line(y + 11, ix, "Qatlam:", f->layer ? "oldingi" : "orqa", C_PANEL_FG);
     put_text(y + INFO_HEIGHT - 2, ix, "[k] tugatish [s] muzlatish [c] davom", INFO_WIDTH - 4,
