@@ -54,7 +54,8 @@
 #define ZOMBIE_SINK_SPEED    0.8f  /* skelet qumga cho'kish tezligi */
 #define NEW_MARK_TIME        5.0f  /* yangi jarayon belgisi (yashil maydon, ★, miltillash) vaqti, s */
 #define NEW_BLINK_HZ         2.5f  /* yangi baliq miltillash chastotasi */
-#define NEW_EXTRA_MAX        10    /* -n limitidan tashqari ko'rsatiladigan yangi jarayonlar */
+#define NEW_EXTRA_MAX        15    /* -n limitidan tashqari: yangi jarayonlar (tirik ekan ekranda qoladi) */
+#define FAMILY_EXTRA_MAX     20    /* -n limitidan tashqari: tanlangan baliqning otasi va bolalari */
 #define SHOAL_RADIUS         4.0f  /* oila to'dasi: yetakchidan shuncha katakdan uzoqlashsa — qaytadi */
 #define SHOAL_PER_FISH       0.6f  /* katta oilada to'da kengroq: har baliqqa + shuncha katak */
 #define SHOAL_CATCHUP        3.0f  /* to'dadan uzoqda qolgan baliq shuncha barobar tez suzadi */

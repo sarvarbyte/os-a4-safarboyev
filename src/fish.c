@@ -244,6 +244,7 @@ void fish_set_info(fish_t *f, const proc_info_t *p)
 void fish_mark_new(fish_t *f, const swim_area_t *area)
 {
     f->new_timer = NEW_MARK_TIME;
+    f->was_new = 1;
     if (f->mode == FISH_ENTERING)
         f->x = (f->dir > 0) ? (float)-fish_width(f) : (float)area->width;
 }

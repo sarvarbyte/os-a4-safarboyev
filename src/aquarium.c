@@ -287,11 +287,14 @@ static int is_new_process(const aquarium_t *aq, const proc_info_t *p)
     return aq->synced && (old == NULL || strcmp(old->name, p->name) != 0);
 }
 
-/* Bu PID'ning baliqida hali "yangi" belgisi turibdimi */
+/* Bu PID'ning baliqi akvariumga "yangi" bo'lib kirganmi (yashil belgi bilan).
+ * Bunday mehmon baliq jarayon tirik ekan ekranda qoladi — kichik bo'lsa ham.
+ * Aks holda fork() qilingan bolalar 5 s dan keyin top-N dan tushib, to'da
+ * va ota-bola chiziqlari yo'qolib qolardi. */
 static int has_new_mark(const aquarium_t *aq, int pid)
 {
     for (int i = 0; i < aq->fish_count; i++)
-        if (aq->fish[i].info.pid == pid && aq->fish[i].new_timer > 0.0f)
+        if (aq->fish[i].info.pid == pid && aq->fish[i].was_new)
             return 1;
     return 0;
 }
@@ -324,8 +327,21 @@ static int choose_visible(const aquarium_t *aq, const proc_list_t *list, char *v
             visible[cand[i] - list->items] = 1;
             extra++;
         }
+    /* Tanlangan baliqning otasi va bolalari ham (ko'pi bilan FAMILY_EXTRA_MAX ta)
+     * ko'rsatiladi — ota-bola chiziqlari hammasiga borsin va to'da to'liq bo'lsin */
+    int family = 0;
+    const proc_info_t *sel = aq->selected_pid ? find_in_list(list, aq->selected_pid) : NULL;
+    for (int i = shown; sel != NULL && i < n && family < FAMILY_EXTRA_MAX; i++)
+        if (!visible[cand[i] - list->items] &&
+            (cand[i]->pid == sel->ppid || cand[i]->ppid == sel->pid)) {
+            visible[cand[i] - list->items] = 1;
+            family++;
+        }
     free(cand);
-    return shown + extra;
+    shown = 0;
+    for (int i = 0; i < list->count; i++)
+        shown += visible[i];
+    return shown;
 }
 
 /* Eski va yangi ro'yxatni solishtirib, jurnalga "yangi"/"tugadi" yozadi.

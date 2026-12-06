@@ -69,6 +69,7 @@ static void select_step(aquarium_t *aq, int step)
         else
             cur = (cur + step + n) % n;           /* oxiridan keyin boshiga qaytadi */
         aq->selected_pid = order[cur]->info.pid;
+        sampler_request_now();                    /* tanlanganning oilasi darhol ko'rinsin */
     }
     free(order);
 }
@@ -80,8 +81,10 @@ static void handle_mouse(aquarium_t *aq)
 
     if (getmouse(&ev) != OK)
         return;
-    if (ev.bstate & (BUTTON1_CLICKED | BUTTON1_PRESSED))
+    if (ev.bstate & (BUTTON1_CLICKED | BUTTON1_PRESSED)) {
         aq->selected_pid = render_fish_at(aq, ev.y, ev.x);
+        sampler_request_now();                    /* tanlanganning oilasi darhol ko'rinsin */
+    }
 }
 
 /* Tanlangan baliq (yo'q bo'lsa NULL) */
