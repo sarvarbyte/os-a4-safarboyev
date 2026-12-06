@@ -52,6 +52,7 @@ typedef struct {
     fish_size_t prev_size;   /* o'sish effekti uchun eski daraja */
     int   seen;              /* sinxronlashda: yangi snapshot'da bormi */
     float new_timer;         /* > 0 — yangi jarayon belgisi qolgan vaqt (faqat ekranda sanaladi) */
+    int   catching_up;       /* 1 — to'dasidan uzoqda, unga yetib olish uchun tezroq suzmoqda */
 
     /* So'nggi HIST_LEN snapshot tarixi (ma'lumot panelidagi grafik uchun), eskisi boshida */
     float         cpu_hist[HIST_LEN];

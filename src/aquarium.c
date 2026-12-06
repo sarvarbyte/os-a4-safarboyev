@@ -392,6 +392,26 @@ static void place_in_free_spot(aquarium_t *aq, fish_t *f, const swim_area_t *are
     f->y = f->base_y = f->target_y = best_y;
 }
 
+/* Kirib kelayotgan bola baliq ekrandagi otasining yoniga suzib boradi —
+ * fork() natijasi darhol ota yonida ko'rinsin va to'da tez yig'ilsin.
+ * Ota ham hali suzib kirayotgan bo'lsa (ekran chetidan tashqarida) —
+ * uning hozirgi joyi emas, manzili olinadi. */
+static void aim_at_parent(const aquarium_t *aq, fish_t *f, const swim_area_t *area)
+{
+    for (int i = 0; i < aq->fish_count; i++) {
+        const fish_t *g = &aq->fish[i];
+
+        if (g->info.pid == f->info.ppid && fish_is_selectable(g)) {
+            float px = (g->mode == FISH_ENTERING) ? g->enter_target_x : g->x;
+            float target = px + rand_range(-SHOAL_RADIUS, SHOAL_RADIUS);
+            float max_x = (float)(area->width - fish_width(f));
+
+            f->enter_target_x = target < 0.0f ? 0.0f : (target > max_x ? max_x : target);
+            return;
+        }
+    }
+}
+
 /* Akvariumga yangi baliq qo'shadi; 0 = OK */
 static int add_fish(aquarium_t *aq, const proc_list_t *list, const proc_info_t *p, int entering)
 {
@@ -413,7 +433,7 @@ static int add_fish(aquarium_t *aq, const proc_list_t *list, const proc_info_t *
     if (!entering)
         place_in_free_spot(aq, &aq->fish[aq->fish_count], &area);
     if (is_new_process(aq, p))
-        fish_mark_new(&aq->fish[aq->fish_count], &area);   /* ★ belgisi, 3 s */
+        fish_mark_new(&aq->fish[aq->fish_count], &area);   /* ★ belgisi, 5 s */
     aq->fish_count++;
     return 0;
 }
@@ -469,6 +489,8 @@ void aquarium_sync(aquarium_t *aq, snapshot_t *snap)
     proc_list_t *list = &snap->list;
     char        *visible = malloc((size_t)(list->count ? list->count : 1));
     char        *has_fish = calloc((size_t)(list->count ? list->count : 1), 1);
+    swim_area_t  area;
+    int          first_new;
 
     if (visible == NULL || has_fish == NULL) {
         free(visible);
@@ -483,10 +505,17 @@ void aquarium_sync(aquarium_t *aq, snapshot_t *snap)
         log_changes(aq, &aq->procs, list);   /* birinchi marta jurnalga yozilmaydi */
 
     update_existing_fish(aq, list, visible, has_fish);
+    first_new = aq->fish_count;
     for (int i = 0; i < list->count; i++)
         if (visible[i] && !has_fish[i])
             /* birinchi marta — tasodifiy joyda (intro bo'lsa — chetdan suzib kiradi) */
             add_fish(aq, list, &list->items[i], aq->synced || aq->enter_first);
+    /* Hamma yangilar qo'shilgandan keyin: kirib kelayotgan bolalar otasi yoniga
+     * yo'naltiriladi (ota ham shu snapshot'da paydo bo'lgan bo'lishi mumkin) */
+    aquarium_swim_area(aq, &area);
+    for (int i = first_new; i < aq->fish_count; i++)
+        if (aq->fish[i].mode == FISH_ENTERING)
+            aim_at_parent(aq, &aq->fish[i], &area);
 
     update_totals(aq, snap);
     proc_list_free(&aq->procs);
@@ -589,37 +618,64 @@ static void remove_gone_fish(aquarium_t *aq)
     aq->fish_count = kept;
 }
 
-/* Oila to'dasi: bir oiladagi (bitta oila boshi) baliqlar birga suzadi.
- * Har baliq uchun oilasining gorizontal markazi hisoblanadi; baliq markazdan
- * radiusdan uzoqroqqa ketayotgan bo'lsa — orqaga buriladi. Natijada oila
- * a'zolari bir joyda to'planib, haqiqiy baliqlar to'dasidek suzadi —
- * jarayonlar daraxti (PPID) ko'zga ko'rinadi. */
+/* Baliqning to'da yetakchisi: ekranda otasi (PPID) bo'lsa — ota; bo'lmasa
+ * aka-ukalari (bir xil PPID) ichida eng ko'p RAM ishlatuvchisi.
+ * n — to'dadagi baliqlar soni (aka-ukalar + ota). Yetakchi yo'q bo'lsa NULL. */
+static const fish_t *shoal_leader(const aquarium_t *aq, const fish_t *f, int *n)
+{
+    const fish_t *parent = NULL, *biggest = NULL;
+
+    *n = 0;
+    for (int j = 0; j < aq->fish_count; j++) {
+        const fish_t *g = &aq->fish[j];
+
+        if (!fish_is_selectable(g))
+            continue;
+        if (g->info.pid == f->info.ppid && g != f) {
+            parent = g;
+            (*n)++;
+        } else if (g->info.ppid == f->info.ppid) {      /* aka-uka (f ning o'zi ham) */
+            (*n)++;
+            if (biggest == NULL || g->info.rss_kb > biggest->info.rss_kb)
+                biggest = g;
+        }
+    }
+    return parent != NULL ? parent : biggest;
+}
+
+/* To'da: bolalar otasiga ergashib suzadi (fork() qilgan jarayon va uning bolalari
+ * bitta to'da). Ota ekranda bo'lmasa — aka-ukalar eng kattasi atrofida yig'iladi.
+ * Yetakchi o'zi erkin suzadi (yoki o'z otasiga ergashadi), boshqalar ikki qoidaga
+ * bo'ysunadi:
+ *   1) yetakchidan radiusdan uzoqlashib ketayotgan bo'lsa — orqaga buriladi;
+ *   2) yetakchiga yaqin, lekin teskari tomonga suzayotgan bo'lsa — unga moslashadi.
+ * Natijada to'da bir joyda, bir tomonga birga suzadi va yetakchi devorda
+ * burilsa, to'da ham u bilan buriladi — jarayonlar daraxti (PPID) ko'rinadi.
+ * Vertikal joy o'zgarmaydi: u RAM chuqurligi bo'yicha. */
 static void steer_shoals(aquarium_t *aq)
 {
     for (int i = 0; i < aq->fish_count; i++) {
-        fish_t *f = &aq->fish[i];
-        float   sum = 0.0f, center, radius, offset;
-        int     n = 0;
+        fish_t       *f = &aq->fish[i];
+        const fish_t *leader;
+        float         radius, offset;
+        int           n;
 
-        if (f->mode != FISH_SWIMMING)
+        f->catching_up = 0;
+        if (f->mode != FISH_SWIMMING || f->turn_timer > 0.0f)
             continue;
-        for (int j = 0; j < aq->fish_count; j++) {
-            const fish_t *g = &aq->fish[j];
-
-            if (g->family_pid == f->family_pid && fish_is_selectable(g)) {
-                sum += g->x + fish_width(g) / 2.0f;
-                n++;
-            }
-        }
-        if (n < 2)
-            continue;                                   /* yolg'iz baliq — erkin suzadi */
-        center = sum / n;
+        leader = shoal_leader(aq, f, &n);
+        if (n < 2 || leader == NULL || leader == f)
+            continue;                                   /* yolg'iz baliq yoki yetakchining o'zi */
         radius = SHOAL_RADIUS + SHOAL_PER_FISH * n;
-        if (radius > aq->width / 3.0f)
-            radius = aq->width / 3.0f;
-        offset = f->x + fish_width(f) / 2.0f - center;  /* > 0 — markazdan o'ngda */
+        if (radius > aq->width / 4.0f)
+            radius = aq->width / 4.0f;
+        offset = (f->x + fish_width(f) / 2.0f) - (leader->x + fish_width(leader) / 2.0f);
+        /* Uzoqda va yetakchi tomonga suzmoqda — tezlashadi (yetib oladi) */
+        f->catching_up = (fabsf(offset) > radius && offset * f->dir < 0.0f);
         if (offset * f->dir > radius)                   /* uzoqda va yana uzoqlashmoqda */
             fish_turn_around(f);
+        else if (f->dir != leader->dir && fabsf(offset) < radius * 0.5f)
+            fish_turn_around(f);                        /* yonida — yetakchi tomonga buriladi */
     }
 }
 

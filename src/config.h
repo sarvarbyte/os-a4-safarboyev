@@ -55,8 +55,9 @@
 #define NEW_MARK_TIME        5.0f  /* yangi jarayon belgisi (yashil maydon, ★, miltillash) vaqti, s */
 #define NEW_BLINK_HZ         2.5f  /* yangi baliq miltillash chastotasi */
 #define NEW_EXTRA_MAX        10    /* -n limitidan tashqari ko'rsatiladigan yangi jarayonlar */
-#define SHOAL_RADIUS         6.0f  /* oila to'dasi: markazdan shuncha katakdan uzoqlashsa — qaytadi */
-#define SHOAL_PER_FISH       1.5f  /* katta oilada to'da kengroq: har baliqqa + shuncha katak */
+#define SHOAL_RADIUS         4.0f  /* oila to'dasi: yetakchidan shuncha katakdan uzoqlashsa — qaytadi */
+#define SHOAL_PER_FISH       0.6f  /* katta oilada to'da kengroq: har baliqqa + shuncha katak */
+#define SHOAL_CATCHUP        3.0f  /* to'dadan uzoqda qolgan baliq shuncha barobar tez suzadi */
 #define FAMILY_COLORS        6     /* oilalar uchun ranglar soni */
 #define MAX_FAMILY_DEPTH     64    /* PPID zanjiri bo'ylab ko'pi bilan qadam (sikldan himoya) */
 #define BACK_LAYER_EVERY     3     /* har 3 PID'dan biri orqa qatlamda: pid % 3 == 0 */

@@ -292,6 +292,8 @@ static void update_horizontal(fish_t *f, float dt, const swim_area_t *area)
             f->dir = -f->dir;                       /* burilish o'rtasida yo'nalish almashadi */
         factor = fabsf(f->turn_timer - half) / half; /* 1 -> 0 -> 1: sekinlash va tezlanish */
     }
+    if (f->catching_up)
+        factor *= SHOAL_CATCHUP;                    /* to'daga yetib olish */
     f->x += (float)f->dir * f->speed * factor * dt;
 
     if (f->mode == FISH_ENTERING) {
