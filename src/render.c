@@ -25,6 +25,7 @@ enum {
     C_DIM0, C_DIM1, C_DIM2, C_DIM3, C_DIM4, C_DIM5,
     C_ICE, C_ICE_MARK, C_ZOMBIE, C_LABEL,
     C_NEW, C_NEW_FISH, C_HALO_NEW, C_HALO_DEAD,
+    C_AIR, C_SPRAY,
     C_PANEL_BG, C_PANEL_FG, C_BORDER, C_TITLE, C_GOOD, C_BAD, C_WARN, C_BAR_EMPTY, C_MUTED,
     C_INTRO0, C_INTRO1,
     C_COUNT
@@ -42,6 +43,7 @@ static const short PALETTE_256[C_COUNT] = {
     178, 172, 170, 112, 167, 152,      /* orqa qatlam uchun xiraroq tuslar */
     123, 231, 248, 252,                /* muz, muz belgisi, zombi, yorliq */
     231, 231, 28, 124,                 /* yangi/tugagan jarayon: oq yorliq va miltillash, yashil va qizil maydon */
+    235, 152,                          /* suv ustidagi havo, to'lqin sachratqisi */
     235, 252, 74, 220, 77, 203, 220, 240, 245,   /* panellar */
     226, 214,                          /* intro */
 };
@@ -58,6 +60,7 @@ static const short PALETTE_8[C_COUNT] = {
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
     COLOR_CYAN, COLOR_WHITE, COLOR_WHITE, COLOR_WHITE,
     COLOR_WHITE, COLOR_WHITE, COLOR_GREEN, COLOR_RED,
+    COLOR_BLACK, COLOR_CYAN,
     COLOR_BLACK, COLOR_WHITE, COLOR_CYAN, COLOR_YELLOW, COLOR_GREEN, COLOR_RED, COLOR_YELLOW,
     COLOR_WHITE, COLOR_WHITE,
     COLOR_YELLOW, COLOR_YELLOW,
@@ -210,12 +213,15 @@ static void update_rays(const aquarium_t *aq)
  * nur asta so'nadi. */
 static float ray_coverage(const aquarium_t *aq, int row, int x)
 {
-    int   fade_row = (aq->height - SAND_ROWS) * 3 / 4;   /* shu qatordan pastda nur yo'q */
-    int   fade_start = fade_row * 2 / 3;                  /* shu qatordan so'na boshlaydi */
+    int   surf = aquarium_surface_row(aq);
+    int   depth = row - surf;                             /* nur suv yuzasidan boshlanadi */
+    int   fade_row = (aq->height - SAND_ROWS - surf) * 3 / 4;   /* shu chuqurlikdan pastda nur yo'q */
+    int   fade_start = fade_row * 2 / 3;                  /* shu chuqurlikdan so'na boshlaydi */
     float best = 0.0f;
 
-    if (row >= fade_row)
+    if (depth <= 0 || depth >= fade_row)
         return 0.0f;
+    row = depth;
     for (int i = 0; i < RAY_COUNT; i++) {
         float left  = ray_top_x[i] - row * 0.7f;
         float right = left + ((i % 2 == 0) ? 4.0f : 3.0f);
@@ -274,7 +280,9 @@ static void update_halos(const aquarium_t *aq)
             continue;
         h->x0 = x - HALO_PAD_X;
         h->x1 = x + fish_width(f) - 1 + HALO_PAD_X;
-        h->y0 = y - HALO_PAD_Y < 0 ? 0 : y - HALO_PAD_Y;
+        h->y0 = y - HALO_PAD_Y;
+        if (h->y0 < aquarium_surface_row(aq))
+            h->y0 = aquarium_surface_row(aq);           /* havoga chiqmasin */
         h->y1 = y + fish_height(f) - 1 + HALO_PAD_Y;
         if (h->y1 > bottom)
             h->y1 = bottom;
@@ -325,31 +333,55 @@ static void draw_water_cell(const aquarium_t *aq, int row, int x)
         put_cell(y, x, L' ', C_WATER0, water_bg(aq, row, x), 0);
 }
 
-/* Suv yuzasidagi to'lqin belgisi (vaqtga qarab siljiydi) */
-static void draw_wave_cell(const aquarium_t *aq, int x)
+/* To'lqin balandligi x nuqtada (taxminan -1.5 .. 1.5). CPU yuklansa (storm -> 1)
+ * to'lqinlar tezlashadi va qisqaradi — suv "bo'ronli" ko'rinadi. */
+static float wave_value(const aquarium_t *aq, int x)
 {
-    float t = (float)aq->time;
-    float v = sinf(x * 0.35f + t * 1.8f) + 0.5f * sinf(x * 0.13f - t * 1.1f);
-    int   bg = water_bg(aq, 0, x);
+    float t = (float)aq->time * (1.0f + 2.0f * aq->storm);
+    float k = 1.0f + 0.6f * aq->storm;
 
-    if (v > 0.8f)
-        put_cell(aq_top, x, glyph(L'≈', '~'), C_WAVE1, bg, A_BOLD);
-    else if (v > -0.3f)
-        put_cell(aq_top, x, L'~', C_WAVE2, bg, 0);
-    else
-        put_cell(aq_top, x, glyph(L'˜', '-'), C_WAVE2, bg, 0);
+    return sinf(x * 0.35f * k + t * 1.8f) + 0.5f * sinf(x * 0.13f * k - t * 1.1f);
 }
 
-/* Butun suvni chizadi: yuzadagi to'lqinlar, gradient va nurlar */
+/* Suv yuzasidagi to'lqin belgisi. Tinch suvda ko'pik (≈) kam, bo'ronda ko'p. */
+static void draw_wave_cell(const aquarium_t *aq, int row, int x)
+{
+    float v = wave_value(aq, x);
+    float foam = 0.8f - 0.9f * aq->storm;               /* ko'pik chegarasi: CPU oshsa pasayadi */
+    int   bg = water_bg(aq, row, x);
+
+    if (v > foam)
+        put_cell(aq_top + row, x, glyph(L'≈', '~'), C_WAVE1, bg, A_BOLD);
+    else if (v > -0.3f)
+        put_cell(aq_top + row, x, L'~', C_WAVE2, bg, 0);
+    else
+        put_cell(aq_top + row, x, glyph(L'˜', '-'), C_WAVE2, bg, 0);
+}
+
+/* Suv ustidagi havo katagi. Kuchli to'lqinda eng baland cho'qqilar
+ * yuzadan bir qator yuqoriga sachraydi. */
+static void draw_air_cell(const aquarium_t *aq, int row, int x, int surf)
+{
+    if (row == surf - 1 && aq->storm > 0.3f && wave_value(aq, x) > 1.6f - 0.5f * aq->storm)
+        put_cell(aq_top + row, x, glyph(L'·', '.'), C_SPRAY, C_AIR, A_BOLD);
+    else
+        put_cell(aq_top + row, x, L' ', C_WATER0, C_AIR, 0);
+}
+
+/* Butun suvni chizadi: havo (bo'sh RAM), yuzadagi to'lqinlar (CPU), gradient va nurlar */
 static void draw_water(const aquarium_t *aq)
 {
     int water_rows = aq->height - SAND_ROWS;
+    int surf = aquarium_surface_row(aq);
 
     update_rays(aq);
     update_halos(aq);
+    for (int row = 0; row < surf && row < water_rows; row++)
+        for (int x = 0; x < aq->width; x++)
+            draw_air_cell(aq, row, x, surf);
     for (int x = 0; x < aq->width; x++)
-        draw_wave_cell(aq, x);
-    for (int row = 1; row < water_rows; row++) {
+        draw_wave_cell(aq, surf, x);
+    for (int row = surf + 1; row < water_rows; row++) {
         for (int x = 0; x < aq->width; x++) {
             /* 8 rangli terminalda nur fon bilan emas, siyrak '/' belgilar bilan */
             if (use_256)
@@ -578,9 +610,9 @@ static int draw_label(const aquarium_t *aq, char *busy, const fish_t *f, int sel
     if (x < 0) x = 0;
     if (x + len > aq->width) x = aq->width - len;
     row = (int)lroundf(f->y) - 1;                    /* baliq ustida */
-    if (row < 1)
-        row = (int)lroundf(f->y) + fish_height(f);   /* joy yo'q — ostida */
-    if (row < 1 || row >= aq->height - SAND_ROWS)
+    if (row <= aquarium_surface_row(aq))
+        row = (int)lroundf(f->y) + fish_height(f);   /* tepada suv yo'q — ostida */
+    if (row <= aquarium_surface_row(aq) || row >= aq->height - SAND_ROWS)
         return 0;
     if (!selected && !is_new && !is_dead && !label_fits(aq, busy, row, x, len))
         return 0;
@@ -849,6 +881,8 @@ static void draw_help(const view_t *view)
         { "/", "nom bo'yicha filtr" },             { "+ / -", "animatsiya tezligi" },
         { "p", "pauza" },                          { "h", "shu yordam" },
         { "q", "chiqish" },
+        { "suv sathi", "band RAM (to'la = ko'p band)" }, { "to'lqinlar", "CPU yuklamasi" },
+        { "yashil maydon", "yangi jarayon (5 s)" },    { "qizil maydon", "tugagan jarayon" },
     };
     int rows = (int)(sizeof(keys) / sizeof(keys[0]));
     int h = rows + 5, w = 50;

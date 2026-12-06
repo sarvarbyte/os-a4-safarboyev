@@ -132,6 +132,8 @@ Makefile maqsadlari: `make`, `make tools`, `make run`, `make list` (`./akvarium 
 | Yorqin / xira | oldingi / orqa qatlam (chuqurlik, PID'dan aniqlanadi) |
 | Ko'k-oq rang + `*` | muzlatilgan jarayon (`SIGSTOP`, holat `T`) |
 | `»┼┼┼°▶` kulrang skelet | zombi (holat `Z`): qumga cho'kib yotadi |
+| **Suv sathi** | band RAM: xotira qancha band bo'lsa, suv shuncha to'la; bo'shasa — tepada qorong'i havo qatlami (bo'sh RAM 50% bo'lsa — eng past sath) |
+| **To'lqinlar** | butun tizim CPU yuklamasi: tinch → mayda to'lqin; yuklansa → tez, ko'pikli (`≈`), havoga sachraydi (`·`) |
 | **Yashil maydon** + miltillovchi baliq + `★ nom` | yangi jarayon (`fork`/`exec`): 5 s davomida, kichik bo'lsa ham ko'rsatiladi |
 | **Qizil maydon** + ag'darilgan baliq (ko'zi `x`) + `× nom` | jarayon tugadi: yuzaga qalqib chiqib yo'qolguncha |
 | Jurnal: `+` / `−` / `↯` / `!` | yangi / tugadi / signal yuborildi / xato |

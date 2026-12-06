@@ -35,12 +35,52 @@ void aquarium_free(aquarium_t *aq)
     aq->fish_count = aq->fish_capacity = 0;
 }
 
-/* Baliqlar suza oladigan maydon: suv yuzasidan pastda, qumdan yuqorida */
+/* Suv yuzasi hozir qaysi qatorda (butun son) */
+int aquarium_surface_row(const aquarium_t *aq)
+{
+    return (int)lroundf(aq->surface);
+}
+
+/* Baliqlar suza oladigan maydon: suv yuzasidan pastda, qumdan yuqorida.
+ * Yuzasi RAM'ga qarab siljiydi, shuning uchun maydon ham u bilan o'zgaradi. */
 void aquarium_swim_area(const aquarium_t *aq, swim_area_t *area)
 {
     area->width  = aq->width;
-    area->top    = 1.0f;
+    area->top    = (float)(aquarium_surface_row(aq) + 1);
     area->bottom = (float)(aq->height - SAND_ROWS - 1);
+}
+
+/* Suv sathi qayerda bo'lishi kerak (qator). Band RAM ko'p — suv to'la (0-qator);
+ * bo'sh RAM ko'paygan sari tepada "havo" qatlami kattalashadi. */
+static float target_surface(const aquarium_t *aq)
+{
+    int   water_rows = aq->height - SAND_ROWS;
+    float free_share, k;
+
+    if (aq->mem_total_kb == 0)
+        return 0.0f;                                   /* hali ma'lumot yo'q */
+    free_share = (float)aq->mem_avail_kb / (float)aq->mem_total_kb;
+    k = free_share / AIR_FULL_FREE;                    /* 0 .. 1 (50% bo'sh = 1) */
+    if (k > 1.0f)
+        k = 1.0f;
+    return k * AIR_MAX_SHARE * water_rows;
+}
+
+/* To'lqin kuchi qanday bo'lishi kerak: butun tizim CPU'si, 0..1 */
+static float target_storm(const aquarium_t *aq)
+{
+    float k = (float)(aq->cpu_total / STORM_FULL_CPU);
+
+    return k > 1.0f ? 1.0f : k;
+}
+
+/* Sath va to'lqinni yangi qiymatga silliq yaqinlashtiradi (sakramasin) */
+static void update_water_state(aquarium_t *aq, float dt)
+{
+    float a = dt / LEVEL_LERP_TIME, b = dt / STORM_LERP_TIME;
+
+    aq->surface += (target_surface(aq) - aq->surface) * (a > 1.0f ? 1.0f : a);
+    aq->storm   += (target_storm(aq) - aq->storm) * (b > 1.0f ? 1.0f : b);
 }
 
 /* ---------------------------- Bezaklar ---------------------------- */
@@ -468,7 +508,8 @@ static void spawn_bubble(aquarium_t *aq, float x, float y)
 /* Pufakchalarni ko'taradi, yuzada yoradi, tugaganlarini o'chiradi */
 static void update_bubbles(aquarium_t *aq, float dt)
 {
-    int kept = 0;
+    int   kept = 0;
+    float top = (float)(aquarium_surface_row(aq) + 1);   /* yuzadan bitta pastda yoriladi */
 
     aq->bubble_timer -= dt;
     if (aq->bubble_timer <= 0.0f) {
@@ -483,8 +524,8 @@ static void update_bubbles(aquarium_t *aq, float dt)
         if (b->pop_timer < 0.0f) {
             b->y -= b->speed * dt;
             b->phase += dt * 3.0f;
-            if (b->y <= 1.0f) {        /* yuzaga yetdi — yoriladi */
-                b->y = 1.0f;
+            if (b->y <= top) {         /* yuzaga yetdi — yoriladi */
+                b->y = top;
                 b->pop_timer = 0.0f;
             }
         } else {
@@ -535,6 +576,7 @@ void aquarium_update(aquarium_t *aq, float dt)
     swim_area_t area;
 
     aq->time += dt;
+    update_water_state(aq, dt);
     aquarium_swim_area(aq, &area);
     for (int i = 0; i < aq->fish_count; i++)
         fish_update(&aq->fish[i], dt, &area);

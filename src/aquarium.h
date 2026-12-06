@@ -54,6 +54,8 @@ typedef struct {
     int            width;         /* akvarium maydoni: 0-qator — suv yuzasi, */
     int            height;        /* oxirgi SAND_ROWS qator — qum */
     double         time;          /* animatsiya vaqti, s */
+    float          surface;       /* suv yuzasi qatori (0 — eng yuqori); RAM band bo'lsa ko'tariladi */
+    float          storm;         /* to'lqin kuchi 0..1; CPU yuklamasiga bog'liq */
 
     proc_list_t    procs;         /* oxirgi snapshot, PID bo'yicha saralangan */
     int            synced;        /* kamida bitta snapshot olinganmi */
@@ -75,6 +77,7 @@ void   aquarium_resize(aquarium_t *aq, int width, int height);
 void   aquarium_sync(aquarium_t *aq, snapshot_t *snap);
 void   aquarium_update(aquarium_t *aq, float dt);
 void   aquarium_swim_area(const aquarium_t *aq, swim_area_t *area);
+int    aquarium_surface_row(const aquarium_t *aq);
 fish_t *aquarium_find_fish(aquarium_t *aq, int pid);
 const proc_info_t *aquarium_find_proc(const aquarium_t *aq, int pid);
 
