@@ -44,6 +44,7 @@
 #define WANDER_MIN_TIME      4.0f  /* yangi chuqurlik tanlash oralig'i */
 #define WANDER_MAX_TIME      10.0f
 #define ENTER_SPEED          9.0f  /* kirish animatsiyasi tezligi */
+#define ENTER_SPREAD         30.0f /* kirishdan oldin chetdan qancha uzoqda boshlashi mumkin */
 #define DYING_RISE_SPEED     3.0f  /* o'lgan baliq yuzaga ko'tarilish tezligi */
 #define DYING_FLIP_TIME      0.5f  /* ag'darilishdan oldin to'xtash */
 #define FADE_TIME            0.7f  /* yuzada xiralashib yo'qolish */
@@ -63,7 +64,8 @@
 #define RAY_COUNT            3     /* yorug'lik nurlari */
 #define MAX_BUBBLES          96
 #define BUBBLE_SPAWN_TIME    0.30f /* tasodifiy pufakcha oralig'i, s */
-#define BUBBLE_TRAIL_TIME    0.08f /* kirayotgan baliq ortidagi iz oralig'i */
+#define BUBBLE_TRAIL_TIME    0.18f /* kirayotgan baliq ortidagi iz oralig'i */
+#define BUBBLE_GROW_ROWS     3.0f  /* shuncha qator ko'tarilgach pufak kattalashadi */
 #define BUBBLE_RISE_SPEED    3.5f
 #define BUBBLE_POP_TIME      0.25f
 

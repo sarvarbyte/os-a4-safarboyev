@@ -23,6 +23,7 @@ typedef enum {
 /* Pufakcha: pastdan ko'tariladi, yuzada yoriladi */
 typedef struct {
     float x, y;
+    float start_y;     /* paydo bo'lgan joy: ko'tarilgan masofaga qarab kattalashadi */
     float speed;
     float phase;       /* chapga-o'ngga tebranish fazasi */
     float pop_timer;   /* < 0 — ko'tarilmoqda, >= 0 — yorilmoqda */
@@ -56,6 +57,7 @@ typedef struct {
 
     proc_list_t    procs;         /* oxirgi snapshot, PID bo'yicha saralangan */
     int            synced;        /* kamida bitta snapshot olinganmi */
+    int            enter_first;   /* intro bo'lsa: birinchi baliqlar ham chetdan suzib kiradi */
     int            total_count;   /* hamma jarayonlar */
     int            visible_count; /* ekranga tanlanganlar */
     double         cpu_total;     /* butun tizim CPU %, 0..100 */

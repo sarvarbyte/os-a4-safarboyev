@@ -18,6 +18,8 @@ ifeq ($(OS),Windows_NT)
     PROC_SRC   = src/proc_windows.c
     # psapi — GetProcessMemoryInfo, winmm — timeBeginPeriod (aniq Sleep)
     PROC_LIBS  = -lpsapi -lwinmm
+    # -static: libwinpthread-1.dll exe ichiga kiradi — MSYS2'siz terminaldan ham ishlaydi
+    LDFLAGS   += -static
     # PDCurses o'zimiz yig'gan (third_party/pdcurses/README.md): Unicode + UTF-8
     CFLAGS    += -Ithird_party/pdcurses/include -DPDC_WIDE -DPDC_FORCE_UTF8
     CURSES_LIB = third_party/pdcurses/lib/libpdcurses.a
@@ -59,7 +61,7 @@ build:
 tools: $(TOOLS)
 
 tools/%$(EXE): tools/%.c
-	$(CC) $(CFLAGS) -o $@ $<
+	$(CC) $(CFLAGS) $(LDFLAGS) -o $@ $<
 
 run: $(TARGET)
 	./$(TARGET)

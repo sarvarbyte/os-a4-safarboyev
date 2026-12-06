@@ -398,7 +398,8 @@ void aquarium_sync(aquarium_t *aq, snapshot_t *snap)
     update_existing_fish(aq, list, visible, has_fish);
     for (int i = 0; i < list->count; i++)
         if (visible[i] && !has_fish[i])
-            add_fish(aq, list, &list->items[i], aq->synced);   /* birinchi marta — tasodifiy joyda */
+            /* birinchi marta — tasodifiy joyda (intro bo'lsa — chetdan suzib kiradi) */
+            add_fish(aq, list, &list->items[i], aq->synced || aq->enter_first);
 
     update_totals(aq, snap);
     proc_list_free(&aq->procs);
@@ -430,6 +431,7 @@ static void spawn_bubble(aquarium_t *aq, float x, float y)
     b = &aq->bubbles[aq->bubble_count++];
     b->x = x;
     b->y = y;
+    b->start_y = y;
     b->speed = rand_range(BUBBLE_RISE_SPEED * 0.7f, BUBBLE_RISE_SPEED * 1.3f);
     b->phase = rand_range(0.0f, 6.28f);
     b->pop_timer = -1.0f;
@@ -477,7 +479,8 @@ static void spawn_trails(aquarium_t *aq, float dt)
         const fish_t *f = &aq->fish[i];
         float tail_x = f->dir > 0 ? f->x - 1.0f : f->x + fish_width(f);
 
-        if (f->mode == FISH_ENTERING)
+        /* Iz faqat akvarium ichida va bufer to'lib qolmasligi uchun yarmigacha */
+        if (f->mode == FISH_ENTERING && aq->bubble_count < MAX_BUBBLES / 2)
             spawn_bubble(aq, tail_x, f->y + fish_height(f) / 2);
     }
 }

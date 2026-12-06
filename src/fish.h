@@ -37,6 +37,7 @@ typedef struct {
     float       mode_timer;  /* joriy bosqichda o'tgan vaqt */
 
     float x, y;              /* chap-yuqori burchak, akvarium koordinatalarida (float!) */
+    float enter_target_x;    /* kirish animatsiyasi shu x gacha davom etadi */
     float speed;             /* joriy tezlik, katak/s (doim >= 0) */
     int   dir;               /* +1 — o'ngga, -1 — chapga */
     float base_y;            /* to'lqinsimon harakat markazi */

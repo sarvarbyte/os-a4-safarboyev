@@ -176,9 +176,14 @@ void fish_init(fish_t *f, const proc_info_t *p, int family, int family_pid,
     max_y = area->bottom - fish_height(f) + 1;
     f->base_y = f->target_y = rand_range(area->top, max_y > area->top ? max_y : area->top);
     f->y = f->base_y;
-    if (entering)
-        f->x = (f->dir > 0) ? (float)-fish_width(f) : (float)area->width;
-    else
+    if (entering) {
+        /* Chetdan har xil masofadan kirib, akvarium ichidagi tasodifiy joygacha suzadi —
+         * bir vaqtda kirgan baliqlar ustun bo'lib qolmasin */
+        float extra = rand_range(0.0f, ENTER_SPREAD);
+
+        f->x = (f->dir > 0) ? -fish_width(f) - extra : area->width + extra;
+        f->enter_target_x = rand_range(area->width * 0.1f, area->width * 0.9f - fish_width(f));
+    } else
         f->x = rand_range(0.0f, (float)(area->width - fish_width(f)));
     f->speed = target_speed(f);
 }
@@ -234,8 +239,9 @@ static void update_horizontal(fish_t *f, float dt, const swim_area_t *area)
     f->x += (float)f->dir * f->speed * factor * dt;
 
     if (f->mode == FISH_ENTERING) {
-        if (f->x >= 0.0f && f->x + w <= area->width)
-            f->mode = FISH_SWIMMING;                /* to'liq kirib bo'ldi */
+        /* Manzilga yetdi — oddiy suzishga o'tadi, tezlik lerp bilan silliq kamayadi */
+        if ((f->dir > 0 && f->x >= f->enter_target_x) || (f->dir < 0 && f->x <= f->enter_target_x))
+            f->mode = FISH_SWIMMING;
         return;
     }
     /* Devorga yetsa burilish boshlanadi (oldindan, sekinlashga joy qoldirib) */

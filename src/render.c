@@ -184,6 +184,18 @@ static int water_layer(const aquarium_t *aq, int row)
     return layer >= WATER_LAYERS ? WATER_LAYERS - 1 : layer;
 }
 
+/* Nurlarning suv yuzasidagi x koordinatasi — har kadrda bir marta hisoblanadi
+ * (har katak uchun sinf chaqirmaslik uchun) */
+static float ray_top_x[RAY_COUNT];
+
+/* Nurlar pozitsiyasini joriy vaqt bo'yicha yangilaydi: ular sekin chapga-o'ngga siljiydi */
+static void update_rays(const aquarium_t *aq)
+{
+    for (int i = 0; i < RAY_COUNT; i++)
+        ray_top_x[i] = aq->width * (0.18f + 0.32f * i) +
+                       sinf((float)aq->time * 0.07f + i * 1.7f) * aq->width * 0.06f;
+}
+
 /* Katak yorug'lik nuri ichidami. Nurlar suv yuzasidan pastga qiya tushadi (╱)
  * va sekin siljiydi; chuqurlashgan sari yo'qoladi. */
 static int in_light_ray(const aquarium_t *aq, int row, int x)
@@ -193,9 +205,7 @@ static int in_light_ray(const aquarium_t *aq, int row, int x)
     if (row >= fade_row)
         return 0;
     for (int i = 0; i < RAY_COUNT; i++) {
-        float top_x = aq->width * (0.18f + 0.32f * i) +
-                      sinf((float)aq->time * 0.07f + i * 1.7f) * aq->width * 0.06f;
-        float left  = top_x - row * 0.7f;
+        float left  = ray_top_x[i] - row * 0.7f;
         int   width = (i % 2 == 0) ? 4 : 3;
 
         /* Pastki qismida nur ingichkalashadi */
@@ -237,6 +247,7 @@ static void draw_water(const aquarium_t *aq)
 {
     int water_rows = aq->height - SAND_ROWS;
 
+    update_rays(aq);
     for (int x = 0; x < aq->width; x++)
         draw_wave_cell(aq, x);
     for (int row = 1; row < water_rows; row++) {
@@ -296,23 +307,22 @@ static void draw_plants(const aquarium_t *aq)
     }
 }
 
-/* Pufakchalar: ko'tarilgan sari kattalashadi (. -> o -> O), yuzada yoriladi */
+/* Pufakchalar: ko'tarilgan sari kattalashadi (. -> o -> O), yuzada yoriladi.
+ * O'lcham bosib o'tilgan masofaga bog'liq — suv bosimi kamaygani sari pufak kengayadi. */
 static void draw_bubbles(const aquarium_t *aq)
 {
-    float water_bottom = (float)(aq->height - SAND_ROWS - 1);
-
     for (int i = 0; i < aq->bubble_count; i++) {
         const bubble_t *b = &aq->bubbles[i];
         int     x = (int)lroundf(b->x + sinf(b->phase) * 0.6f);
         int     row = (int)lroundf(b->y);
-        float   height = 1.0f - b->y / water_bottom;   /* 0 — tubda, 1 — yuzada */
+        float   risen = b->start_y - b->y;              /* necha qator ko'tarildi */
         wchar_t ch;
 
         if (b->pop_timer >= 0.0f)
             ch = L'*';                                  /* yorilish */
-        else if (height < 0.35f)
+        else if (risen < BUBBLE_GROW_ROWS)
             ch = L'.';
-        else if (height < 0.7f)
+        else if (risen < BUBBLE_GROW_ROWS * 2.5f)
             ch = L'o';
         else
             ch = L'O';
@@ -674,9 +684,10 @@ static void draw_info(const aquarium_t *aq)
              C_MUTED, C_PANEL_BG, 0);
 }
 
-/* Yordam oynasi: tugmalar jadvali, markazda */
-static void draw_help(void)
+/* Yordam oynasi: tugmalar jadvali, markazda; pastida o'lchangan FPS */
+static void draw_help(const view_t *view)
 {
+    char fps_text[48];
     static const char *keys[][2] = {
         { "<- -> / Tab", "baliq tanlash" },        { "sichqoncha", "baliqni bosib tanlash" },
         { "Enter", "ma'lumot paneli" },            { "k", "jarayonni tugatish" },
@@ -687,7 +698,7 @@ static void draw_help(void)
         { "q", "chiqish" },
     };
     int rows = (int)(sizeof(keys) / sizeof(keys[0]));
-    int h = rows + 4, w = 50;
+    int h = rows + 5, w = 50;
     int y = (LINES - h) / 2, x = (COLS - w) / 2;
 
     draw_box(y, x, h, w, "Yordam");
@@ -695,6 +706,9 @@ static void draw_help(void)
         put_text(y + 2 + i, x + 3, keys[i][0], 14, C_TITLE, C_PANEL_BG, A_BOLD);
         put_text(y + 2 + i, x + 19, keys[i][1], w - 22, C_PANEL_FG, C_PANEL_BG, 0);
     }
+    snprintf(fps_text, sizeof(fps_text), "FPS: %.1f   Unicode: %s", view->fps,
+             use_unicode ? "ha" : "yo'q");
+    put_text(y + h - 2, x + 3, fps_text, w - 6, C_MUTED, C_PANEL_BG, 0);
 }
 
 /* Pastdagi so'rov oynasi (tasdiqlash yoki filtr kiritish) */
@@ -742,7 +756,7 @@ void render_frame(const aquarium_t *aq, const view_t *view)
     if (view->show_info)
         draw_info(aq);
     if (view->show_help)
-        draw_help();
+        draw_help(view);
     if (view->prompt != NULL)
         draw_prompt(view->prompt);
 }

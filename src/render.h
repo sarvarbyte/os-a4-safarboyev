@@ -15,6 +15,7 @@ typedef struct {
     int         paused;        /* p: pauza */
     float       speed_factor;  /* +/-: animatsiya tezligi */
     const char *prompt;        /* tasdiqlash yoki filtr so'rovi (NULL — yo'q) */
+    double      fps;           /* o'lchangan kadrlar tezligi (yordam oynasida) */
 } view_t;
 
 void render_init(int force_ascii);

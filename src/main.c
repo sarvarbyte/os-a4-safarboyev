@@ -5,6 +5,7 @@
  */
 #include <curses.h>
 #include <locale.h>
+#include <signal.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -16,6 +17,7 @@
 #include "proc.h"
 #include "render.h"
 #include "snapshot.h"
+#include "ui.h"
 
 /* Qisqa yordam matnini chiqaradi */
 static void print_usage(const char *prog)
@@ -172,13 +174,25 @@ static int run_list_mode(const config_t *cfg)
     return 0;
 }
 
-/* Curses'ni ishga tushiradi: kursor yashirin, tugmalar darhol keladi */
+/* Ctrl+C / SIGTERM kelganini bildiruvchi bayroq. Signal handler'da faqat
+ * bayroq o'rnatiladi (TZ 5): handler ichida curses chaqirish xavfli. */
+static volatile sig_atomic_t quit_requested = 0;
+
+/* SIGINT/SIGTERM handler: faqat bayroq */
+static void on_quit_signal(int sig)
+{
+    (void)sig;
+    quit_requested = 1;
+}
+
+/* Curses'ni ishga tushiradi: kursor yashirin, tugmalar darhol, kutmasdan keladi */
 static void curses_start(void)
 {
     initscr();
     cbreak();               /* Enter kutmasdan har bir tugma */
     noecho();               /* bosilgan tugma ekranga chiqmasin */
     keypad(stdscr, TRUE);   /* strelkalar KEY_LEFT kabi keladi */
+    nodelay(stdscr, TRUE);  /* getch() kutmaydi: tugma yo'q bo'lsa ERR */
     curs_set(0);            /* kursor yashiriladi (TZ 4.4) */
 }
 
@@ -190,48 +204,138 @@ static void handle_resize(aquarium_t *aq)
 #ifdef PDCURSES
     resize_term(0, 0);      /* PDCurses'da o'lchamni qo'lda yangilash kerak */
 #endif
+    /* Terminal juda kichik bo'lsa — "kattalashtiring" yozuvi chiqadi, baliqlar
+     * joyida qoladi (aks holda hammasi tor maydonga siqilib qolardi) */
+    if (!render_screen_ok())
+        return;
     render_aquarium_size(&w, &h);
-    if (w > 0 && h > SAND_ROWS + 2)
-        aquarium_resize(aq, w, h);
+    aquarium_resize(aq, w, h);
 }
 
-/* Akvarium rejimi — 3-bosqich: statik akvarium (sahna bir marta chiziladi) */
+/* Akvarium rejimining butun holati bitta joyda */
+typedef struct {
+    aquarium_t aq;
+    ui_t       ui;
+    config_t  *cfg;
+    float      intro_left;     /* introning qolgan vaqti, s (0 — tugagan) */
+    int        fps_frames;     /* FPS o'lchash: oxirgi soniyadagi kadrlar */
+    double     fps_since;
+} app_t;
+
+/* Bosilgan hamma tugmalarni o'qiydi (nodelay — kutmaydi, ERR bo'lsa tugma yo'q) */
+static void process_input(app_t *app, double now)
+{
+    int ch;
+
+    while ((ch = getch()) != ERR) {
+        if (ch == KEY_RESIZE) {
+            handle_resize(&app->aq);
+        } else if (app->intro_left > 0.0f) {
+            app->intro_left = 0.0f;                 /* har qanday tugma introni o'tkazib yuboradi */
+        } else {
+            ui_handle_key(&app->ui, &app->aq, app->cfg, ch, now);
+        }
+    }
+}
+
+/* Bir kadrlik holat yangilanishi: yangi snapshot + animatsiya */
+static void update_world(app_t *app, float dt, double now)
+{
+    snapshot_t snap;
+
+    if (app->intro_left > 0.0f) {
+        app->intro_left -= dt;
+        aquarium_update(&app->aq, dt);              /* introda ham suv va pufakchalar jonli */
+        return;
+    }
+    if (app->ui.view.paused)
+        return;
+    /* Snapshot oqimi tayyorlagan natija bo'lsa — olib, akvariumga qo'llaymiz */
+    if (sampler_poll(&snap))
+        aquarium_sync(&app->aq, &snap);
+    aquarium_update(&app->aq, dt * app->ui.view.speed_factor);
+    ui_tick(&app->ui, &app->aq, now);
+}
+
+/* Kadrni chizadi va terminalga bir marta chiqaradi (wnoutrefresh + doupdate) */
+static void draw_world(app_t *app)
+{
+    if (app->intro_left > 0.0f && render_screen_ok())
+        render_intro(&app->aq, 1.0f - app->intro_left / INTRO_TIME);
+    else
+        render_frame(&app->aq, &app->ui.view);
+    wnoutrefresh(stdscr);
+    doupdate();
+}
+
+/* O'lchangan FPS'ni har soniyada yangilaydi */
+static void measure_fps(app_t *app, double now)
+{
+    app->fps_frames++;
+    if (now - app->fps_since >= 1.0) {
+        app->ui.view.fps = app->fps_frames / (now - app->fps_since);
+        app->fps_frames = 0;
+        app->fps_since = now;
+    }
+}
+
+/* Asosiy sikl: 30 FPS, barqaror. Kadr vaqti monoton soat bilan o'lchanadi;
+ * uyqu "keyingi kadr vaqti"gacha — ishlov berish qancha vaqt olsa, uyqu shuncha qisqa. */
+static void main_loop(app_t *app)
+{
+    const double frame_time = 1.0 / TARGET_FPS;
+    double       last = proc_monotonic_time();
+    double       next_frame = last + frame_time;
+
+    app->fps_since = last;
+    while (!app->ui.quit && !quit_requested) {
+        double now = proc_monotonic_time();
+        float  dt = (float)(now - last);
+
+        last = now;
+        if (dt > MAX_FRAME_DT)
+            dt = MAX_FRAME_DT;                      /* uzoq to'xtalishdan keyin sakramaslik */
+        process_input(app, now);
+        update_world(app, dt, now);
+        draw_world(app);
+        measure_fps(app, now);
+
+        now = proc_monotonic_time();
+        if (next_frame > now)
+            proc_sleep(next_frame - now);
+        else if (now - next_frame > frame_time)
+            next_frame = now;                       /* juda orqada qoldik — jadvalni qayta boshlaymiz */
+        next_frame += frame_time;
+    }
+}
+
+/* Akvarium rejimi: curses, snapshot oqimi va asosiy sikl */
 static int run_aquarium_mode(config_t *cfg)
 {
-    aquarium_t aq;
-    snapshot_t snap;
-    view_t     view = { 0, 0, 0, 1.0f, NULL };
-    int        ch;
+    static app_t app;   /* katta struct — stekda emas */
 
-    /* CPU% uchun ikki snapshot kerak (birinchisida CPU = 0) */
-    if (snapshot_take(&snap) != 0) {
-        fprintf(stderr, "Snapshot olinmadi: %s\n", proc_last_error());
+    memset(&app, 0, sizeof(app));
+    app.cfg = cfg;
+    ui_init(&app.ui);
+    aquarium_init(&app.aq, cfg);
+    app.intro_left = cfg->no_intro ? 0.0f : INTRO_TIME;
+    app.aq.enter_first = !cfg->no_intro;
+
+    if (sampler_start(cfg->interval) != 0) {
+        fprintf(stderr, "Snapshot oqimini ishga tushirib bo'lmadi\n");
         return 1;
     }
-    snapshot_free(&snap);
-    proc_sleep(LIST_SAMPLE_MS / 1000.0);
-    if (snapshot_take(&snap) != 0) {
-        fprintf(stderr, "Snapshot olinmadi: %s\n", proc_last_error());
-        return 1;
-    }
+    signal(SIGINT, on_quit_signal);
+    signal(SIGTERM, on_quit_signal);
 
     curses_start();
     render_init(cfg->force_ascii);
-    aquarium_init(&aq, cfg);
-    handle_resize(&aq);
-    aquarium_sync(&aq, &snap);
+    handle_resize(&app.aq);
+    main_loop(&app);
+    endwin();                                       /* terminal holati to'liq tiklanadi */
 
-    do {
-        render_frame(&aq, &view);
-        wnoutrefresh(stdscr);
-        doupdate();
-        ch = getch();
-        if (ch == KEY_RESIZE)
-            handle_resize(&aq);
-    } while (ch != 'q' && ch != 'Q');
-
-    endwin();
-    aquarium_free(&aq);
+    sampler_stop();
+    aquarium_free(&app.aq);
     return 0;
 }
 
