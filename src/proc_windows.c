@@ -1,35 +1,345 @@
 /*
  * proc_windows.c — proc.h interfeysining Windows amalga oshirilishi.
- * Ma'lumot Windows API'dan olinadi (ToolHelp32, GetProcessMemoryInfo, GetProcessTimes).
- * 1-bosqich: skelet. Snapshot va signallar 2-bosqichda yoziladi.
+ * Jarayonlar ro'yxati ToolHelp32 snapshot'idan, xotira GetProcessMemoryInfo'dan,
+ * CPU vaqti GetProcessTimes'dan olinadi. Windows'da signal yo'q: tugatish —
+ * TerminateProcess, muzlatish — har bir thread uchun SuspendThread.
  */
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+#include <tlhelp32.h>
+#include <psapi.h>
+#include <mmsystem.h>
+
+#include <pthread.h>
+#include <stdarg.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
 #include "proc.h"
 
-#include <stdlib.h>
-#include <windows.h>
+#define ERROR_TEXT_LEN   160
+#define MAX_STOPPED      64      /* biz muzlatgan jarayonlar ro'yxatining sig'imi */
+#define LIST_START_CAP   256     /* ro'yxatning boshlang'ich sig'imi */
 
-/* Oxirgi xato matni — proc_last_error() qaytaradi */
-static const char *last_error = "";
+/* Oldingi snapshot'dagi bitta jarayonning CPU vaqti (CPU% hisoblash uchun) */
+typedef struct {
+    int                pid;
+    unsigned long long cpu_time;   /* kernel + user vaqt, 100 ns birlikda */
+} cpu_sample_t;
 
-/* Platforma qatlamini tayyorlaydi; 0 = OK */
-int proc_init(void)
+/* Kengayadigan CPU vaqtlari jadvali */
+typedef struct {
+    cpu_sample_t *items;
+    int           count;
+    int           capacity;
+} cpu_table_t;
+
+/* TOKEN_USER uchun to'g'ri tekislangan bufer */
+typedef union {
+    TOKEN_USER user;
+    BYTE       raw[256];
+} token_user_buf_t;
+
+static char         last_error[ERROR_TEXT_LEN] = "";
+static int          cpu_count = 1;
+static BYTE         my_sid[SECURITY_MAX_SID_SIZE];  /* joriy foydalanuvchi SID'i */
+static int          my_sid_ok = 0;
+static cpu_table_t  prev_cpu;                        /* oldingi snapshot vaqtlari */
+static unsigned long long prev_wall = 0;             /* oldingi snapshot paytidagi soat */
+static LARGE_INTEGER qpc_freq;                       /* QueryPerformanceCounter chastotasi */
+
+/* Biz SuspendThread bilan muzlatgan PID'lar. Windows'da "to'xtatilgan" holat
+ * tushunchasi yo'q, shuning uchun ularni o'zimiz eslab qolamiz. Bu ro'yxatga
+ * UI oqimi ham, snapshot oqimi ham murojaat qiladi — mutex bilan himoyalangan. */
+static int             stopped_pids[MAX_STOPPED];
+static int             stopped_count = 0;
+static pthread_mutex_t stopped_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Xato matnini printf formatida yozib qo'yadi */
+static void set_error(const char *fmt, ...)
 {
+    va_list args;
+
+    va_start(args, fmt);
+    vsnprintf(last_error, sizeof(last_error), fmt, args);
+    va_end(args);
+}
+
+/* Windows xato kodini tushunarli o'zbekcha matnga aylantiradi */
+static void set_win_error(const char *action, int pid, DWORD code)
+{
+    if (code == ERROR_ACCESS_DENIED)
+        set_error("Ruxsat yo'q: %s (PID %d)", action, pid);
+    else if (code == ERROR_INVALID_PARAMETER)
+        set_error("Jarayon topilmadi: PID %d", pid);
+    else
+        set_error("%s xatosi (PID %d): Windows kodi %lu", action, pid, (unsigned long)code);
+}
+
+/* FILETIME (ikki 32-bitli qism) ni bitta 64-bitli songa aylantiradi */
+static unsigned long long filetime_to_u64(FILETIME ft)
+{
+    return ((unsigned long long)ft.dwHighDateTime << 32) | ft.dwLowDateTime;
+}
+
+/* Jarayon token'idan egasining SID'ini o'qiydi; 0 = OK */
+static int read_token_user(HANDLE process, token_user_buf_t *buf)
+{
+    HANDLE token;
+    DWORD  len = 0;
+    BOOL   ok;
+
+    /* Access token — jarayon kimning nomidan ishlayotganini saqlaydi */
+    if (!OpenProcessToken(process, TOKEN_QUERY, &token))
+        return -1;
+    ok = GetTokenInformation(token, TokenUser, buf, sizeof(*buf), &len);
+    CloseHandle(token);
+    return ok ? 0 : -1;
+}
+
+/* ---------------------- PID ro'yxatlari ---------------------- */
+
+/* PID biz muzlatganlar ro'yxatida bormi (chaqiruvchi mutex'ni ushlab turadi) */
+static int stopped_index(int pid)
+{
+    for (int i = 0; i < stopped_count; i++)
+        if (stopped_pids[i] == pid)
+            return i;
+    return -1;
+}
+
+/* PID biz muzlatgan jarayonmi (mutex bilan) */
+static int is_stopped(int pid)
+{
+    int found;
+
+    pthread_mutex_lock(&stopped_lock);
+    found = stopped_index(pid) >= 0;
+    pthread_mutex_unlock(&stopped_lock);
+    return found;
+}
+
+/* PID'ni muzlatilganlar ro'yxatiga qo'shadi yoki olib tashlaydi */
+static void mark_stopped(int pid, int stopped)
+{
+    int idx;
+
+    pthread_mutex_lock(&stopped_lock);
+    idx = stopped_index(pid);
+    if (stopped && idx < 0 && stopped_count < MAX_STOPPED)
+        stopped_pids[stopped_count++] = pid;
+    else if (!stopped && idx >= 0)
+        stopped_pids[idx] = stopped_pids[--stopped_count];
+    pthread_mutex_unlock(&stopped_lock);
+}
+
+/* CPU jadvaliga yangi yozuv qo'shadi; 0 = OK */
+static int cpu_table_push(cpu_table_t *t, int pid, unsigned long long cpu_time)
+{
+    if (t->count == t->capacity) {
+        int           new_cap = t->capacity ? t->capacity * 2 : LIST_START_CAP;
+        cpu_sample_t *bigger  = realloc(t->items, new_cap * sizeof(*bigger));
+
+        if (bigger == NULL)
+            return -1;
+        t->items = bigger;
+        t->capacity = new_cap;
+    }
+    t->items[t->count].pid = pid;
+    t->items[t->count].cpu_time = cpu_time;
+    t->count++;
     return 0;
 }
 
-/* Platforma qatlami ajratgan resurslarni bo'shatadi */
-void proc_shutdown(void)
+/* Oldingi snapshot'dagi CPU vaqtini topadi; topilmasa 0 qaytaradi */
+static int cpu_table_find(const cpu_table_t *t, int pid, unsigned long long *cpu_time)
 {
+    for (int i = 0; i < t->count; i++) {
+        if (t->items[i].pid == pid) {
+            *cpu_time = t->items[i].cpu_time;
+            return 1;
+        }
+    }
+    return 0;
 }
 
-/* Hamma jarayonlarni o'qiydi; 0 = OK (2-bosqichda yoziladi) */
+/* Jarayonlar ro'yxatiga bo'sh joy ajratib, unga ko'rsatkich qaytaradi */
+static proc_info_t *proc_list_add(proc_list_t *list)
+{
+    if (list->count == list->capacity) {
+        int          new_cap = list->capacity ? list->capacity * 2 : LIST_START_CAP;
+        proc_info_t *bigger  = realloc(list->items, new_cap * sizeof(*bigger));
+
+        if (bigger == NULL)
+            return NULL;
+        list->items = bigger;
+        list->capacity = new_cap;
+    }
+    memset(&list->items[list->count], 0, sizeof(proc_info_t));
+    return &list->items[list->count++];
+}
+
+/* ---------------------- Asosiy funksiyalar ---------------------- */
+
+/* Platforma qatlamini tayyorlaydi: CPU soni, joriy foydalanuvchi SID'i, soat; 0 = OK */
+int proc_init(void)
+{
+    SYSTEM_INFO      info;
+    token_user_buf_t buf;
+
+    GetSystemInfo(&info);
+    cpu_count = info.dwNumberOfProcessors > 0 ? (int)info.dwNumberOfProcessors : 1;
+
+    if (read_token_user(GetCurrentProcess(), &buf) == 0)
+        my_sid_ok = CopySid(sizeof(my_sid), my_sid, buf.user.User.Sid) ? 1 : 0;
+
+    QueryPerformanceFrequency(&qpc_freq);
+    /* Windows'da Sleep() aniqligi standart ~15.6 ms; 30 FPS uchun 1 ms ga tushiramiz */
+    timeBeginPeriod(1);
+    return 0;
+}
+
+/* Platforma qatlami resurslarini bo'shatadi */
+void proc_shutdown(void)
+{
+    timeEndPeriod(1);
+    free(prev_cpu.items);
+    memset(&prev_cpu, 0, sizeof(prev_cpu));
+    prev_wall = 0;
+}
+
+/* Bitta jarayonning RSS, CPU vaqti va egasini o'qiydi.
+ * Ruxsat bo'lmasa (masalan tizim jarayonlari) qiymatlar 0 bo'lib qoladi — bu xato emas. */
+static void read_process_details(proc_info_t *info, unsigned long long *cpu_time)
+{
+    HANDLE                     h;
+    PROCESS_MEMORY_COUNTERS    mem;
+    FILETIME                   created, exited, kernel, user;
+    token_user_buf_t           owner;
+
+    *cpu_time = 0;
+    h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, (DWORD)info->pid);
+    if (h == NULL)
+        h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)info->pid);
+    if (h == NULL)
+        return;
+
+    /* Working set — jarayonning hozir fizik xotirada turgan sahifalari (Linux'dagi RSS) */
+    if (GetProcessMemoryInfo(h, &mem, sizeof(mem)))
+        info->rss_kb = (unsigned long)(mem.WorkingSetSize / 1024);
+
+    /* Kernel + user rejimda sarflangan CPU vaqti */
+    if (GetProcessTimes(h, &created, &exited, &kernel, &user))
+        *cpu_time = filetime_to_u64(kernel) + filetime_to_u64(user);
+
+    if (my_sid_ok && read_token_user(h, &owner) == 0)
+        info->is_mine = EqualSid(owner.user.User.Sid, my_sid) ? 1 : 0;
+
+    CloseHandle(h);
+}
+
+/* Jarayon nomini nusxalaydi (sig'masa qirqiladi) va ".exe" qo'shimchasini olib tashlaydi */
+static void copy_process_name(char *dst, size_t size, const char *exe_name)
+{
+    size_t len = strlen(exe_name);
+
+    if (len > size - 1)
+        len = size - 1;
+    memcpy(dst, exe_name, len);
+    dst[len] = '\0';
+    if (len > 4 && _stricmp(dst + len - 4, ".exe") == 0)
+        dst[len - 4] = '\0';
+}
+
+/* Ikki snapshot orasidagi farqdan CPU foizini hisoblaydi (bitta yadroga nisbatan, 0..100) */
+static double compute_cpu_percent(int pid, unsigned long long cpu_time,
+                                  unsigned long long wall_delta)
+{
+    unsigned long long prev;
+    double             percent;
+
+    if (wall_delta == 0 || !cpu_table_find(&prev_cpu, pid, &prev) || cpu_time < prev)
+        return 0.0;
+    percent = (double)(cpu_time - prev) * 100.0 / (double)wall_delta;
+    return percent > 100.0 ? 100.0 : percent;
+}
+
+/* ToolHelp32 yozuvidan bitta proc_info_t to'ldiradi; 0 = OK */
+static int add_process(proc_list_t *out, cpu_table_t *now_cpu,
+                       const PROCESSENTRY32 *entry, unsigned long long wall_delta)
+{
+    proc_info_t       *info = proc_list_add(out);
+    unsigned long long cpu_time;
+
+    if (info == NULL)
+        return -1;
+    info->pid     = (int)entry->th32ProcessID;
+    info->ppid    = (int)entry->th32ParentProcessID;
+    info->threads = (int)entry->cntThreads;
+    copy_process_name(info->name, sizeof(info->name), entry->szExeFile);
+    /* PID 0 (System Idle) va PID 4 (System) — Windows yadrosi jarayonlari */
+    info->is_kernel = (info->pid == 0 || info->pid == 4);
+
+    read_process_details(info, &cpu_time);
+    info->cpu_percent = compute_cpu_percent(info->pid, cpu_time, wall_delta);
+
+    /* Windows'da zombi yo'q: holat faqat bizning ro'yxat va CPU'dan aniqlanadi */
+    if (is_stopped(info->pid))
+        info->state = PS_STOPPED;
+    else
+        info->state = info->cpu_percent > 0.0 ? PS_RUNNING : PS_SLEEPING;
+
+    return cpu_table_push(now_cpu, info->pid, cpu_time);
+}
+
+/* Hozirgi vaqtni 100 ns birlikda qaytaradi (GetProcessTimes bilan bir xil birlik) */
+static unsigned long long wall_clock_now(void)
+{
+    FILETIME now;
+
+    GetSystemTimeAsFileTime(&now);
+    return filetime_to_u64(now);
+}
+
+/* Hamma jarayonlarni o'qiydi; 0 = OK */
 int proc_snapshot(proc_list_t *out)
 {
-    out->items = NULL;
-    out->count = 0;
-    out->capacity = 0;
-    last_error = "proc_snapshot hali yozilmagan (2-bosqich)";
-    return -1;
+    HANDLE             snap;
+    PROCESSENTRY32     entry;
+    cpu_table_t        now_cpu = { NULL, 0, 0 };
+    unsigned long long wall = wall_clock_now();
+    unsigned long long wall_delta = prev_wall ? wall - prev_wall : 0;
+    int                status = 0;
+
+    memset(out, 0, sizeof(*out));
+    /* ToolHelp32 — tizimdagi hamma jarayonlarning bir lahzalik "surati" */
+    snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snap == INVALID_HANDLE_VALUE) {
+        set_error("CreateToolhelp32Snapshot xatosi: kod %lu", (unsigned long)GetLastError());
+        return -1;
+    }
+
+    entry.dwSize = sizeof(entry);
+    if (Process32First(snap, &entry)) {
+        do {
+            if (add_process(out, &now_cpu, &entry, wall_delta) != 0) {
+                set_error("Xotira yetmadi");
+                status = -1;
+                break;
+            }
+        } while (Process32Next(snap, &entry));
+    }
+    CloseHandle(snap);
+
+    /* Joriy vaqtlar keyingi snapshot uchun "oldingi" bo'lib qoladi */
+    free(prev_cpu.items);
+    prev_cpu = now_cpu;
+    prev_wall = wall;
+
+    if (status != 0)
+        proc_list_free(out);
+    return status;
 }
 
 /* Ro'yxat xotirasini bo'shatadi */
@@ -41,28 +351,89 @@ void proc_list_free(proc_list_t *list)
     list->capacity = 0;
 }
 
-/* Jarayonni tugatadi (TerminateProcess) — 2-bosqichda */
+/* Jarayonni tugatadi: TerminateProcess — Linux'dagi SIGKILL'ga o'xshaydi,
+ * jarayonga "tozalanish" imkoni berilmaydi. 0 = OK */
 int proc_kill(int pid)
 {
-    (void)pid;
-    last_error = "proc_kill hali yozilmagan (2-bosqich)";
-    return -1;
+    HANDLE h = OpenProcess(PROCESS_TERMINATE, FALSE, (DWORD)pid);
+    BOOL   ok;
+
+    if (h == NULL) {
+        set_win_error("tugatish", pid, GetLastError());
+        return -1;
+    }
+    ok = TerminateProcess(h, 1);
+    if (!ok)
+        set_win_error("tugatish", pid, GetLastError());
+    CloseHandle(h);
+    if (ok)
+        mark_stopped(pid, 0);
+    return ok ? 0 : -1;
 }
 
-/* Jarayonni muzlatadi (SuspendThread) — 2-bosqichda */
+/* Jarayonning hamma thread'larini muzlatadi yoki davom ettiradi.
+ * Qaytaradi: muvaffaqiyatli o'zgartirilgan thread'lar soni; *err — oxirgi xato kodi. */
+static int change_threads(int pid, int suspend, DWORD *err)
+{
+    HANDLE        snap = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 te;
+    int           done = 0;
+
+    *err = ERROR_INVALID_PARAMETER;   /* bitta ham thread topilmasa — jarayon yo'q */
+    if (snap == INVALID_HANDLE_VALUE) {
+        *err = GetLastError();
+        return 0;
+    }
+    te.dwSize = sizeof(te);
+    if (Thread32First(snap, &te)) {
+        do {
+            HANDLE th;
+
+            if ((int)te.th32OwnerProcessID != pid)
+                continue;
+            th = OpenThread(THREAD_SUSPEND_RESUME, FALSE, te.th32ThreadID);
+            if (th == NULL) {
+                *err = GetLastError();
+                continue;
+            }
+            if ((suspend ? SuspendThread(th) : ResumeThread(th)) != (DWORD)-1)
+                done++;
+            else
+                *err = GetLastError();
+            CloseHandle(th);
+        } while (Thread32Next(snap, &te));
+    }
+    CloseHandle(snap);
+    return done;
+}
+
+/* Jarayonni muzlatadi (SIGSTOP o'rniga SuspendThread); 0 = OK */
 int proc_suspend(int pid)
 {
-    (void)pid;
-    last_error = "proc_suspend hali yozilmagan (2-bosqich)";
-    return -1;
+    DWORD err;
+
+    /* SuspendThread hisoblagichni oshiradi: ikki marta muzlatmaslik uchun tekshiramiz */
+    if (is_stopped(pid))
+        return 0;
+    if (change_threads(pid, 1, &err) == 0) {
+        set_win_error("muzlatish", pid, err);
+        return -1;
+    }
+    mark_stopped(pid, 1);
+    return 0;
 }
 
-/* Muzlatilgan jarayonni davom ettiradi (ResumeThread) — 2-bosqichda */
+/* Muzlatilgan jarayonni davom ettiradi (SIGCONT o'rniga ResumeThread); 0 = OK */
 int proc_resume(int pid)
 {
-    (void)pid;
-    last_error = "proc_resume hali yozilmagan (2-bosqich)";
-    return -1;
+    DWORD err;
+
+    if (change_threads(pid, 0, &err) == 0) {
+        set_win_error("davom ettirish", pid, err);
+        return -1;
+    }
+    mark_stopped(pid, 0);
+    return 0;
 }
 
 /* Oxirgi xato matnini qaytaradi */
@@ -71,7 +442,7 @@ const char *proc_last_error(void)
     return last_error;
 }
 
-/* Joriy jarayonning PID'i (Windows'da PID = "process identifier") */
+/* Joriy jarayonning PID'i */
 int proc_self_pid(void)
 {
     return (int)GetCurrentProcessId();
@@ -80,8 +451,36 @@ int proc_self_pid(void)
 /* Mantiqiy protsessorlar soni */
 int proc_cpu_count(void)
 {
-    SYSTEM_INFO info;
+    return cpu_count;
+}
 
-    GetSystemInfo(&info);
-    return info.dwNumberOfProcessors > 0 ? (int)info.dwNumberOfProcessors : 1;
+/* Umumiy va bo'sh fizik xotira (KB); 0 = OK */
+int proc_memory_info(unsigned long *total_kb, unsigned long *avail_kb)
+{
+    MEMORYSTATUSEX status;
+
+    status.dwLength = sizeof(status);
+    if (!GlobalMemoryStatusEx(&status)) {
+        set_error("GlobalMemoryStatusEx xatosi");
+        return -1;
+    }
+    *total_kb = (unsigned long)(status.ullTotalPhys / 1024);
+    *avail_kb = (unsigned long)(status.ullAvailPhys / 1024);
+    return 0;
+}
+
+/* Monoton soat (soniya): QueryPerformanceCounter — yuqori aniqlikdagi apparat hisoblagich */
+double proc_monotonic_time(void)
+{
+    LARGE_INTEGER now;
+
+    QueryPerformanceCounter(&now);
+    return (double)now.QuadPart / (double)qpc_freq.QuadPart;
+}
+
+/* Oqimni uxlatadi (Sleep millisekund qabul qiladi) */
+void proc_sleep(double seconds)
+{
+    if (seconds > 0.0)
+        Sleep((DWORD)(seconds * 1000.0));
 }

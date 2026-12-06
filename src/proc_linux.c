@@ -1,35 +1,304 @@
 /*
  * proc_linux.c — proc.h interfeysining Linux amalga oshirilishi.
- * Ma'lumot /proc virtual fayl tizimidan o'qiladi, signallar kill() bilan yuboriladi.
- * 1-bosqich: skelet. Snapshot va signallar 2-bosqichda yoziladi.
+ * Ma'lumot /proc virtual fayl tizimidan o'qiladi: u diskda emas, kernel uni
+ * har o'qilganda xotiradan "yasab" beradi. Signallar kill() bilan yuboriladi.
  */
-#include "proc.h"
-
+#include <dirent.h>
+#include <errno.h>
+#include <signal.h>
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <time.h>
 #include <unistd.h>
 
-/* Oxirgi xato matni — proc_last_error() qaytaradi */
-static const char *last_error = "";
+#include "proc.h"
+
+#define ERROR_TEXT_LEN   160
+#define LIST_START_CAP   256
+#define PATH_LEN         64
+#define LINE_LEN         512
+
+/* Oldingi snapshot'dagi bitta jarayonning CPU vaqti (tick'larda) */
+typedef struct {
+    int                pid;
+    unsigned long long ticks;   /* utime + stime */
+} cpu_sample_t;
+
+typedef struct {
+    cpu_sample_t *items;
+    int           count;
+    int           capacity;
+} cpu_table_t;
+
+static char               last_error[ERROR_TEXT_LEN] = "";
+static int                cpu_count = 1;
+static long               page_kb = 4;        /* bitta xotira sahifasi, KB */
+static cpu_table_t        prev_cpu;
+static unsigned long long prev_total = 0;     /* oldingi /proc/stat yig'indisi */
+
+/* Xato matnini printf formatida yozib qo'yadi */
+static void set_error(const char *fmt, ...)
+{
+    va_list args;
+
+    va_start(args, fmt);
+    vsnprintf(last_error, sizeof(last_error), fmt, args);
+    va_end(args);
+}
+
+/* Faylning birinchi qatorini o'qiydi; 0 = OK (fayl yo'q bo'lsa -1 — jarayon tugagan) */
+static int read_first_line(const char *path, char *buf, size_t size)
+{
+    FILE *f = fopen(path, "r");
+    int   ok;
+
+    if (f == NULL)
+        return -1;
+    ok = fgets(buf, (int)size, f) != NULL;
+    fclose(f);
+    return ok ? 0 : -1;
+}
+
+/* Satr faqat raqamlardan iboratmi (/proc ichidagi PID papkalari shunday) */
+static int is_number(const char *s)
+{
+    if (*s == '\0')
+        return 0;
+    for (; *s; s++)
+        if (*s < '0' || *s > '9')
+            return 0;
+    return 1;
+}
+
+/* CPU jadvaliga yozuv qo'shadi; 0 = OK */
+static int cpu_table_push(cpu_table_t *t, int pid, unsigned long long ticks)
+{
+    if (t->count == t->capacity) {
+        int           new_cap = t->capacity ? t->capacity * 2 : LIST_START_CAP;
+        cpu_sample_t *bigger  = realloc(t->items, new_cap * sizeof(*bigger));
+
+        if (bigger == NULL)
+            return -1;
+        t->items = bigger;
+        t->capacity = new_cap;
+    }
+    t->items[t->count].pid = pid;
+    t->items[t->count].ticks = ticks;
+    t->count++;
+    return 0;
+}
+
+/* Oldingi snapshot'dagi tick'larni topadi; topilsa 1 qaytaradi */
+static int cpu_table_find(const cpu_table_t *t, int pid, unsigned long long *ticks)
+{
+    for (int i = 0; i < t->count; i++) {
+        if (t->items[i].pid == pid) {
+            *ticks = t->items[i].ticks;
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Ro'yxatga bo'sh joy ajratib, unga ko'rsatkich qaytaradi */
+static proc_info_t *proc_list_add(proc_list_t *list)
+{
+    if (list->count == list->capacity) {
+        int          new_cap = list->capacity ? list->capacity * 2 : LIST_START_CAP;
+        proc_info_t *bigger  = realloc(list->items, new_cap * sizeof(*bigger));
+
+        if (bigger == NULL)
+            return NULL;
+        list->items = bigger;
+        list->capacity = new_cap;
+    }
+    memset(&list->items[list->count], 0, sizeof(proc_info_t));
+    return &list->items[list->count++];
+}
 
 /* Platforma qatlamini tayyorlaydi; 0 = OK */
 int proc_init(void)
 {
+    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    long page = sysconf(_SC_PAGESIZE);
+
+    cpu_count = n > 0 ? (int)n : 1;
+    page_kb = page > 0 ? page / 1024 : 4;
     return 0;
 }
 
-/* Platforma qatlami ajratgan resurslarni bo'shatadi */
+/* Platforma qatlami resurslarini bo'shatadi */
 void proc_shutdown(void)
 {
+    free(prev_cpu.items);
+    memset(&prev_cpu, 0, sizeof(prev_cpu));
+    prev_total = 0;
 }
 
-/* Hamma jarayonlarni /proc dan o'qiydi; 0 = OK (2-bosqichda yoziladi) */
+/* /proc/stat birinchi "cpu" qatori — hamma yadrolarning umumiy vaqti (tick) */
+static unsigned long long read_total_cpu_ticks(void)
+{
+    char               line[LINE_LEN];
+    unsigned long long v[8] = { 0 };
+    unsigned long long sum = 0;
+
+    if (read_first_line("/proc/stat", line, sizeof(line)) != 0)
+        return 0;
+    /* user nice system idle iowait irq softirq steal */
+    sscanf(line, "cpu %llu %llu %llu %llu %llu %llu %llu %llu",
+           &v[0], &v[1], &v[2], &v[3], &v[4], &v[5], &v[6], &v[7]);
+    for (int i = 0; i < 8; i++)
+        sum += v[i];
+    return sum;
+}
+
+/* /proc/PID/stat dagi holat harfini proc_state_t ga aylantiradi */
+static proc_state_t state_from_char(char c)
+{
+    switch (c) {
+    case 'R':                     return PS_RUNNING;
+    case 'S': case 'D': case 'I': return PS_SLEEPING;
+    case 'T': case 't':           return PS_STOPPED;
+    case 'Z':                     return PS_ZOMBIE;
+    default:                      return PS_UNKNOWN;
+    }
+}
+
+/* /proc/PID/stat — kernel har bir jarayon uchun yaratadigan virtual fayl.
+ * Undan holat, PPID, CPU vaqti va thread'lar sonini o'qiydi; 0 = OK */
+static int read_stat_file(proc_info_t *info, unsigned long long *ticks)
+{
+    char          path[PATH_LEN];
+    char          line[LINE_LEN];
+    char         *after_name;
+    char          state_char;
+    unsigned long utime = 0, stime = 0;
+    long          threads = 0;
+
+    snprintf(path, sizeof(path), "/proc/%d/stat", info->pid);
+    if (read_first_line(path, line, sizeof(line)) != 0)
+        return -1;
+
+    /* Nom qavs ichida va bo'sh joy yoki ')' saqlashi mumkin, shuning uchun
+     * OXIRGI ')' dan keyingi qismni tahlil qilamiz. */
+    after_name = strrchr(line, ')');
+    if (after_name == NULL)
+        return -1;
+
+    /* 3-maydon holat, 4 — ppid, 14 — utime, 15 — stime, 20 — num_threads */
+    if (sscanf(after_name + 2,
+               "%c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu %*d %*d %*d %*d %ld",
+               &state_char, &info->ppid, &utime, &stime, &threads) != 5)
+        return -1;
+
+    info->state   = state_from_char(state_char);
+    info->threads = (int)threads;
+    *ticks = (unsigned long long)utime + stime;
+    return 0;
+}
+
+/* Jarayon nomi (/proc/PID/comm), RSS (/proc/PID/statm) va egasini o'qiydi */
+static void read_extra_files(proc_info_t *info)
+{
+    char          path[PATH_LEN];
+    char          line[LINE_LEN];
+    unsigned long resident_pages = 0;
+    struct stat   st;
+
+    snprintf(path, sizeof(path), "/proc/%d/comm", info->pid);
+    if (read_first_line(path, line, sizeof(line)) == 0) {
+        line[strcspn(line, "\n")] = '\0';
+        snprintf(info->name, sizeof(info->name), "%s", line);
+    }
+
+    /* statm: 2-maydon — xotirada turgan sahifalar soni (RSS) */
+    snprintf(path, sizeof(path), "/proc/%d/statm", info->pid);
+    if (read_first_line(path, line, sizeof(line)) == 0 &&
+        sscanf(line, "%*lu %lu", &resident_pages) == 1)
+        info->rss_kb = resident_pages * (unsigned long)page_kb;
+
+    /* /proc/PID papkasining egasi — jarayon egasi (UID) */
+    snprintf(path, sizeof(path), "/proc/%d", info->pid);
+    if (stat(path, &st) == 0)
+        info->is_mine = (st.st_uid == getuid());
+}
+
+/* CPU foizi: (Δ jarayon tick / Δ umumiy tick) × 100 × ncpu, 100 bilan cheklangan */
+static double compute_cpu_percent(int pid, unsigned long long ticks,
+                                  unsigned long long total_delta)
+{
+    unsigned long long prev;
+    double             percent;
+
+    if (total_delta == 0 || !cpu_table_find(&prev_cpu, pid, &prev) || ticks < prev)
+        return 0.0;
+    percent = (double)(ticks - prev) / (double)total_delta * 100.0 * cpu_count;
+    return percent > 100.0 ? 100.0 : percent;
+}
+
+/* Bitta jarayonni o'qib ro'yxatga qo'shadi.
+ * Qaytaradi: 0 = OK, 1 = jarayon o'qish paytida yo'qoldi (xato emas), -1 = xotira yetmadi */
+static int add_process(proc_list_t *out, cpu_table_t *now_cpu, int pid,
+                       unsigned long long total_delta)
+{
+    proc_info_t        info;
+    unsigned long long ticks;
+    proc_info_t       *slot;
+
+    memset(&info, 0, sizeof(info));
+    info.pid = pid;
+    if (read_stat_file(&info, &ticks) != 0)
+        return 1;
+    read_extra_files(&info);
+    info.is_kernel   = (info.pid == 2 || info.ppid == 2);   /* kthreadd va uning bolalari */
+    info.cpu_percent = compute_cpu_percent(pid, ticks, total_delta);
+
+    slot = proc_list_add(out);
+    if (slot == NULL)
+        return -1;
+    *slot = info;
+    return cpu_table_push(now_cpu, pid, ticks);
+}
+
+/* Hamma jarayonlarni /proc dan o'qiydi; 0 = OK */
 int proc_snapshot(proc_list_t *out)
 {
-    out->items = NULL;
-    out->count = 0;
-    out->capacity = 0;
-    last_error = "proc_snapshot hali yozilmagan (2-bosqich)";
-    return -1;
+    DIR               *dir;
+    struct dirent     *ent;
+    cpu_table_t        now_cpu = { NULL, 0, 0 };
+    unsigned long long total = read_total_cpu_ticks();
+    unsigned long long total_delta = (prev_total && total > prev_total) ? total - prev_total : 0;
+    int                status = 0;
+
+    memset(out, 0, sizeof(*out));
+    dir = opendir("/proc");
+    if (dir == NULL) {
+        set_error("/proc ochilmadi: %s", strerror(errno));
+        return -1;
+    }
+    /* /proc dagi har bir raqamli papka — bitta jarayon (PID) */
+    while ((ent = readdir(dir)) != NULL) {
+        if (!is_number(ent->d_name))
+            continue;
+        if (add_process(out, &now_cpu, atoi(ent->d_name), total_delta) < 0) {
+            set_error("Xotira yetmadi");
+            status = -1;
+            break;
+        }
+    }
+    closedir(dir);
+
+    free(prev_cpu.items);
+    prev_cpu = now_cpu;
+    prev_total = total;
+
+    if (status != 0)
+        proc_list_free(out);
+    return status;
 }
 
 /* Ro'yxat xotirasini bo'shatadi */
@@ -41,28 +310,36 @@ void proc_list_free(proc_list_t *list)
     list->capacity = 0;
 }
 
-/* SIGTERM yuboradi — 2-bosqichda */
+/* kill() tizim chaqiruvi bilan signal yuboradi; 0 = OK */
+static int send_signal(int pid, int sig, const char *action)
+{
+    if (kill((pid_t)pid, sig) == 0)
+        return 0;
+    if (errno == EPERM)
+        set_error("Ruxsat yo'q: %s (PID %d)", action, pid);
+    else if (errno == ESRCH)
+        set_error("Jarayon topilmadi: PID %d", pid);
+    else
+        set_error("%s xatosi (PID %d): %s", action, pid, strerror(errno));
+    return -1;
+}
+
+/* SIGTERM — "iltimos, tugat": jarayon uni ushlab, tozalanib chiqishi mumkin */
 int proc_kill(int pid)
 {
-    (void)pid;
-    last_error = "proc_kill hali yozilmagan (2-bosqich)";
-    return -1;
+    return send_signal(pid, SIGTERM, "tugatish");
 }
 
-/* SIGSTOP yuboradi — 2-bosqichda */
+/* SIGSTOP — jarayonni to'xtatadi; uni ushlab ham, e'tiborsiz qoldirib ham bo'lmaydi */
 int proc_suspend(int pid)
 {
-    (void)pid;
-    last_error = "proc_suspend hali yozilmagan (2-bosqich)";
-    return -1;
+    return send_signal(pid, SIGSTOP, "muzlatish");
 }
 
-/* SIGCONT yuboradi — 2-bosqichda */
+/* SIGCONT — to'xtatilgan jarayonni davom ettiradi */
 int proc_resume(int pid)
 {
-    (void)pid;
-    last_error = "proc_resume hali yozilmagan (2-bosqich)";
-    return -1;
+    return send_signal(pid, SIGCONT, "davom ettirish");
 }
 
 /* Oxirgi xato matnini qaytaradi */
@@ -80,7 +357,47 @@ int proc_self_pid(void)
 /* Onlayn protsessorlar soni */
 int proc_cpu_count(void)
 {
-    long n = sysconf(_SC_NPROCESSORS_ONLN);
+    return cpu_count;
+}
 
-    return n > 0 ? (int)n : 1;
+/* /proc/meminfo dan MemTotal va MemAvailable ni o'qiydi; 0 = OK */
+int proc_memory_info(unsigned long *total_kb, unsigned long *avail_kb)
+{
+    FILE *f = fopen("/proc/meminfo", "r");
+    char  line[LINE_LEN];
+    int   found = 0;
+
+    if (f == NULL) {
+        set_error("/proc/meminfo ochilmadi");
+        return -1;
+    }
+    while (fgets(line, sizeof(line), f) != NULL && found < 2) {
+        if (sscanf(line, "MemTotal: %lu", total_kb) == 1)
+            found++;
+        else if (sscanf(line, "MemAvailable: %lu", avail_kb) == 1)
+            found++;
+    }
+    fclose(f);
+    return found == 2 ? 0 : -1;
+}
+
+/* Monoton soat (soniya): CLOCK_MONOTONIC tizim vaqti o'zgarsa ham orqaga ketmaydi */
+double proc_monotonic_time(void)
+{
+    struct timespec ts;
+
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+/* Oqimni nanosleep bilan uxlatadi */
+void proc_sleep(double seconds)
+{
+    struct timespec ts;
+
+    if (seconds <= 0.0)
+        return;
+    ts.tv_sec  = (time_t)seconds;
+    ts.tv_nsec = (long)((seconds - (double)ts.tv_sec) * 1e9);
+    nanosleep(&ts, NULL);
 }

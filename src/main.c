@@ -96,17 +96,72 @@ static int parse_args(int argc, char **argv, config_t *cfg)
     return 0;
 }
 
-/* --list rejimi: jarayonlarni jadval qilib chiqaradi (2-bosqichda to'ldiriladi) */
+/* Holatni ps uslubidagi bitta harfga aylantiradi */
+static char state_letter(proc_state_t state)
+{
+    switch (state) {
+    case PS_RUNNING:  return 'R';
+    case PS_SLEEPING: return 'S';
+    case PS_STOPPED:  return 'T';
+    case PS_ZOMBIE:   return 'Z';
+    default:          return '?';
+    }
+}
+
+/* qsort uchun: jarayonlarni PID bo'yicha o'sish tartibida solishtiradi */
+static int compare_by_pid(const void *a, const void *b)
+{
+    const proc_info_t *pa = a;
+    const proc_info_t *pb = b;
+
+    return (pa->pid > pb->pid) - (pa->pid < pb->pid);
+}
+
+/* Jadvalning oxirgi qatori: jami jarayonlar, CPU va RAM */
+static void print_list_footer(int shown, int total, double cpu_sum)
+{
+    unsigned long mem_total = 0, mem_avail = 0;
+
+    printf("\nKo'rsatildi: %d / %d jarayon | CPU: %.0f%%", shown, total,
+           cpu_sum / proc_cpu_count());
+    if (proc_memory_info(&mem_total, &mem_avail) == 0)
+        printf(" | RAM: %.1f / %.1f GB",
+               (mem_total - mem_avail) / (1024.0 * 1024.0), mem_total / (1024.0 * 1024.0));
+    printf("\n");
+}
+
+/* --list rejimi: akvariumsiz, jarayonlarni ps ga o'xshash jadval qilib chiqaradi.
+ * CPU% ikki snapshot farqidan hisoblanadi, shuning uchun ular orasida pauza bor. */
 static int run_list_mode(const config_t *cfg)
 {
     proc_list_t list;
+    double      cpu_sum = 0.0;
+    int         shown = 0;
 
-    (void)cfg;
     if (proc_snapshot(&list) != 0) {
         fprintf(stderr, "Snapshot olinmadi: %s\n", proc_last_error());
         return 1;
     }
-    printf("Jarayonlar soni: %d\n", list.count);
+    proc_list_free(&list);
+    proc_sleep(LIST_SAMPLE_MS / 1000.0);
+    if (proc_snapshot(&list) != 0) {
+        fprintf(stderr, "Snapshot olinmadi: %s\n", proc_last_error());
+        return 1;
+    }
+
+    qsort(list.items, list.count, sizeof(proc_info_t), compare_by_pid);
+    printf("%7s %7s %5s %9s %6s %5s  %s\n", "PID", "PPID", "HOLAT", "RSS(MB)", "CPU%", "THR", "NOM");
+    for (int i = 0; i < list.count; i++) {
+        const proc_info_t *p = &list.items[i];
+
+        cpu_sum += p->cpu_percent;
+        if (cfg->only_mine && !p->is_mine)
+            continue;
+        printf("%7d %7d %5c %9.1f %6.1f %5d  %s\n", p->pid, p->ppid, state_letter(p->state),
+               p->rss_kb / 1024.0, p->cpu_percent, p->threads, p->name);
+        shown++;
+    }
+    print_list_footer(shown, list.count, cpu_sum);
     proc_list_free(&list);
     return 0;
 }

@@ -16,7 +16,8 @@ ifeq ($(OS),Windows_NT)
     # ---- Windows ----
     EXE        = .exe
     PROC_SRC   = src/proc_windows.c
-    PROC_LIBS  = -lpsapi
+    # psapi — GetProcessMemoryInfo, winmm — timeBeginPeriod (aniq Sleep)
+    PROC_LIBS  = -lpsapi -lwinmm
     # PDCurses MSYS2'da yo'q — o'rniga MinGW ncursesw (talaba qarori, PROGRESS.md)
     CURSES_LIB = -lncursesw
     TOOLS      = tools/baliq_tugish$(EXE)

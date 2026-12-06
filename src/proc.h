@@ -49,4 +49,15 @@ const char *proc_last_error(void);
 int  proc_self_pid(void);
 int  proc_cpu_count(void);
 
+/* ---- TZ 2.2 interfeysiga qo'shimchalar (sababi PROGRESS.md da) ---- */
+
+/* Tizimdagi umumiy va bo'sh fizik xotira, KB; 0 = OK */
+int    proc_memory_info(unsigned long *total_kb, unsigned long *avail_kb);
+
+/* Monoton soat, soniyada (kadr vaqtini o'lchash uchun; tizim vaqti o'zgarsa ham orqaga ketmaydi) */
+double proc_monotonic_time(void);
+
+/* Joriy oqimni berilgan soniyaga uxlatadi */
+void   proc_sleep(double seconds);
+
 #endif /* PROC_H */
