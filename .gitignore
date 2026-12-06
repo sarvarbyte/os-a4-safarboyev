@@ -1,0 +1,8 @@
+# Yig'ish natijalari
+build/
+akvarium
+akvarium.exe
+tools/baliq_tugish
+tools/baliq_tugish.exe
+tools/zombi
+tools/*.d

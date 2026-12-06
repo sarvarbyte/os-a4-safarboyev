@@ -1,0 +1,52 @@
+/*
+ * proc.h — platformadan mustaqil jarayon interfeysi.
+ * Akvariumning umumiy qismi faqat shu faylni biladi; amalga oshirish
+ * Linux'da proc_linux.c (/proc), Windows'da proc_windows.c (Windows API) da.
+ */
+#ifndef PROC_H
+#define PROC_H
+
+/* Jarayon holati (OS tushunchasi: jarayon holatlari diagrammasi) */
+typedef enum {
+    PS_RUNNING,   /* R */
+    PS_SLEEPING,  /* S, D, I */
+    PS_STOPPED,   /* T, t */
+    PS_ZOMBIE,    /* Z */
+    PS_UNKNOWN
+} proc_state_t;
+
+/* Bitta jarayon haqidagi ma'lumot (bitta baliq shundan yasaladi) */
+typedef struct {
+    int           pid;
+    int           ppid;
+    char          name[64];
+    proc_state_t  state;
+    unsigned long rss_kb;       /* rezident xotira, KB */
+    double        cpu_percent;  /* oxirgi oraliqdagi CPU %, 0..100*ncpu emas — 0..100 ga normallangan */
+    int           threads;
+    int           is_mine;      /* joriy foydalanuvchiga tegishlimi */
+    int           is_kernel;    /* Linux: kernel thread (ppid==2 yoki pid==2) */
+} proc_info_t;
+
+/* Jarayonlar ro'yxati — dinamik massiv */
+typedef struct {
+    proc_info_t *items;
+    int          count;
+    int          capacity;
+} proc_list_t;
+
+int  proc_init(void);                       /* 0 = OK */
+void proc_shutdown(void);
+int  proc_snapshot(proc_list_t *out);       /* hamma jarayonlarni o'qiydi; 0 = OK */
+void proc_list_free(proc_list_t *list);
+
+/* Quyidagilar 0 qaytaradi (OK) yoki xato kodi; xato matnini proc_last_error() beradi */
+int  proc_kill(int pid);
+int  proc_suspend(int pid);
+int  proc_resume(int pid);
+const char *proc_last_error(void);
+
+int  proc_self_pid(void);
+int  proc_cpu_count(void);
+
+#endif /* PROC_H */
