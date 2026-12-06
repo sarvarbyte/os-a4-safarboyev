@@ -1,0 +1,67 @@
+# Himoyaga tayyorgarlik — ehtimoliy savollar va javoblar
+
+### 1. Jarayon nima va u dasturdan nimasi bilan farq qiladi?
+Dastur — diskdagi fayl (passiv). Jarayon — ishlayotgan dastur: o'z manzil maydoni, PID'i, thread'lari, ochiq fayllari va holati bor. Bitta dasturdan bir nechta jarayon bo'lishi mumkin (masalan, `baliq_tugish` ning 5 ta bolasi).
+
+### 2. PID va PPID nima? Oila boshini qanday topasiz?
+PID — jarayon raqami, PPID — uni yaratgan ota jarayon raqami. `aquarium.c: family_head` PPID zanjiri bo'ylab yuqoriga chiqadi va "ildiz"dan (PID 0/1/2 yoki otasi snapshot'da yo'q jarayon) bitta oldingi jarayonda to'xtaydi. Rang shu PID'dan hash bilan olinadi.
+
+### 3. Linux'da jarayonlar ro'yxatini qayerdan olasiz?
+`/proc` — kernel xotirada yaratadigan virtual fayl tizimi. Har bir raqamli papka bitta jarayon: `/proc/PID/stat` (holat, PPID, utime/stime, thread'lar), `comm` (nom), `statm` (RSS sahifalarda). Umumiy CPU — `/proc/stat`, xotira — `/proc/meminfo`.
+
+### 4. Windows'da-chi?
+`CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)` + `Process32First/Next` (PID, PPID, nom, thread'lar soni). Xotira — `GetProcessMemoryInfo` (WorkingSetSize), CPU vaqti — `GetProcessTimes`, egasi — access token'dagi SID.
+
+### 5. CPU% qanday hisoblanadi?
+Bitta o'lchovdan CPU% chiqmaydi — ikki snapshot orasidagi farq kerak: `Δ(jarayon CPU vaqti) / Δ(real vaqt) × 100`. Biz uni bitta yadroga nisbatan hisoblaymiz va 100 bilan cheklaymiz (PROGRESS.md, 8-qaror). Shu sabab `--list` 0.5 s oraliqda ikki marta o'lchaydi.
+
+### 6. RSS nima? Nega VSZ emas?
+RSS (Resident Set Size) — jarayonning hozir fizik RAM'dagi sahifalari. VSZ — butun virtual manzil maydoni, unga ishlatilmagan, ajratilgan, lekin tegilmagan xotira ham kiradi. Baliq kattaligi haqiqiy RAM yukini ko'rsatishi kerak, shuning uchun RSS. `baliq_tugish` da `memset` aynan shuning uchun: tegilmagan `malloc` RSS'ni oshirmaydi.
+
+### 7. Jarayon holatlari qanday? Akvariumda ular qanday ko'rinadi?
+R — ishlayapti, S — uxlayapti (kutyapti), T — to'xtatilgan (SIGSTOP), Z — zombi. T — muzlagan ko'k-oq baliq `*` bilan, Z — qumga cho'kkan skelet, tugagan jarayon — ag'darilgan baliq (ko'zi `x`).
+
+### 8. Zombi jarayon nima va u nega paydo bo'ladi?
+Bola tugagan, lekin ota hali `wait()` qilib uning chiqish kodini o'qimagan. Kernel PID va chiqish kodini saqlab turadi. Zombi CPU va xotira ishlatmaydi, faqat jadvaldagi yozuv. Ota `waitpid()` qilsa yoki o'zi tugasa (bola init'ga o'tadi va u `wait` qiladi), zombi yo'qoladi. Demo: `tools/zombi.c`.
+
+### 9. Windows'da nega zombi yo'q?
+Windows'da "ota kutishi" mexanizmi yo'q: jarayon obyekti unga ochiq handle'lar bor ekan yashaydi, chiqish kodi `GetExitCodeProcess` bilan istalgan handle egasi tomonidan olinadi. Toolhelp ro'yxatida tugagan jarayon ko'rinmaydi.
+
+### 10. `fork()` va `CreateProcess()` farqi?
+`fork()` joriy jarayonning nusxasini yaratadi (copy-on-write), ikkalasi ham `fork()` dan keyingi qatordan davom etadi; bolada u 0 qaytaradi. Yangi dastur kerak bo'lsa keyin `exec()`. `CreateProcess()` darhol yangi dasturni ishga tushiradi, nusxa yo'q. Shuning uchun `baliq_tugish` Windows'da o'zini `--child` argumenti bilan qayta ishga tushiradi.
+
+### 11. SIGTERM va SIGKILL farqi? Nega avval SIGTERM?
+SIGTERM — "iltimos, tugat": jarayon uni ushlab, ma'lumotlarini saqlab chiqishi (yoki e'tiborsiz qoldirishi) mumkin. SIGKILL ni ushlab bo'lmaydi — kernel darhol o'chiradi, saqlash imkoni yo'q. Shuning uchun avval SIGTERM, 2 s dan keyin hali tirik bo'lsa SIGKILL taklif qilinadi (`ui.c: ui_tick`).
+
+### 12. SIGSTOP / SIGCONT Windows'da qanday qilingan?
+Windows'da bunday signal yo'q. `CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD)` bilan jarayonning hamma thread'lari topiladi va har biriga `SuspendThread` / `ResumeThread` chaqiriladi. Windows "to'xtatilgan" holatni bermaydi, shuning uchun muzlatilgan PID'lar ro'yxatini o'zimiz yuritamiz (mutex bilan).
+
+### 13. Ruxsat bo'lmasa nima bo'ladi?
+Linux'da `kill()` `-1` qaytaradi, `errno = EPERM`; Windows'da `OpenProcess` `ERROR_ACCESS_DENIED` beradi. Ikkala holatda `proc_last_error()` "Ruxsat yo'q: ..." matnini qaytaradi va u jurnalga yoziladi — dastur yiqilmaydi.
+
+### 14. Qanday xavfsizlik cheklovlari qo'ydingiz?
+PID 0 va 1 (tizim), akvariumning o'zi va uning otasi (terminal) uchun `k` va `s` rad etiladi (`ui.c: protection_reason`). `k` doim `[y/n]` tasdiqini so'raydi. Dastur administrator huquqini so'ramaydi.
+
+### 15. Nega snapshot alohida thread'da?
+Jarayonlarni o'qish (yuzlab fayllar yoki API chaqiruvlari) 10–50 ms olishi mumkin. Agar u chizish sikli ichida bo'lsa, animatsiya har soniyada "qotib qolardi". Shuning uchun `snapshot.c` da alohida pthread snapshot oladi, asosiy sikl esa 30 FPS'da chizishda davom etadi.
+
+### 16. Thread'lar ma'lumotni qanday almashadi? Race condition bormi?
+Double buffer: snapshot thread'i yangi ro'yxatni o'zining xotirasida to'liq tayyorlaydi, keyin mutex ostida faqat ko'rsatkichni "tayyor" joyga qo'yadi. Asosiy sikl mutex ostida uni olib ketadi (egalik topshiriladi). Mutex ostida hech qachon sekin ish qilinmaydi, bir xil ma'lumotni ikki thread bir vaqtda o'zgartirmaydi.
+
+### 17. 30 FPS qanday ta'minlanadi va nega ekran miltillamaydi?
+Sikl "keyingi kadr vaqti" usulida: `next += 1/30`, qolgan vaqt `proc_sleep` bilan uxlanadi — kadr sekin chiqsa keyingisi kompensatsiya qiladi. Miltillamaslik: `erase()`/`clear()` ishlatilmaydi, har katak qayta yoziladi va `wnoutrefresh` + `doupdate` bilan curses faqat o'zgargan kataklarni terminalga yuboradi. O'lchangan: 30.0 FPS, CPU ~0.6%.
+
+### 18. Signal handler'da nima qilinadi va nega shuncha oz?
+Faqat `volatile sig_atomic_t` bayroq o'rnatiladi. Handler istalgan joyda (masalan `malloc` ichida) chaqirilishi mumkin, shuning uchun unda faqat async-signal-safe ishlar qilish mumkin. Chiqish asosiy siklda bayroqni ko'rib, `endwin()` bilan toza bajariladi.
+
+### 19. Kod qanday qilib ikki platformada ishlaydi?
+`proc.h` — platformadan mustaqil interfeys. Uning ikki realizatsiyasi bor: `proc_linux.c` va `proc_windows.c`. Makefile OS'ni aniqlab kerakli faylni yig'adi. Umumiy kodda (`main`, `aquarium`, `render`, `ui`) bitta ham `#ifdef _WIN32` yo'q.
+
+### 20. Nega Windows'da PDCurses, ncurses emas?
+O'lchadik: MSYS2'dagi MinGW ncurses haqiqiy konsolda faqat 8 rang beradi. PDCurses 3.9 (wincon) `WIDE=Y UTF8=Y` bilan yig'ildi — Windows Terminal'da 256 juft rang va Unicode. Loyihaga faqat tayyor `.a` va `curses.h` qo'shilgan (PROGRESS.md, 6-qaror).
+
+### 21. Monoton soat nima uchun kerak?
+Tizim soati (`time()`) foydalanuvchi yoki NTP o'zgartirsa orqaga sakrashi mumkin — animatsiya buziladi. `CLOCK_MONOTONIC` / `QueryPerformanceCounter` faqat oldinga yuradi.
+
+### 22. Thread'lar soni nima beradi va u qayerdan olinadi?
+Linux: `/proc/PID/stat` 20-maydon (`num_threads`); Windows: `PROCESSENTRY32.cntThreads`. Ma'lumot panelida ko'rsatiladi. Akvariumning o'zida 2+ thread bor (asosiy + snapshot).
