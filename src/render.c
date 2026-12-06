@@ -19,6 +19,7 @@ enum {
     C_RAY0, C_RAY1, C_RAY2, C_RAY3, C_RAY4, C_RAY5,
     C_WAVE1, C_WAVE2,
     C_SAND_TOP_BG, C_SAND_DEEP_BG, C_SAND_LIGHT, C_SAND_DARK, C_SAND_DOT, C_ROCK, C_SHELL,
+    C_CAUSTIC,
     C_PLANT0, C_PLANT1, C_BUBBLE,
     C_FAM0, C_FAM1, C_FAM2, C_FAM3, C_FAM4, C_FAM5,
     C_DIM0, C_DIM1, C_DIM2, C_DIM3, C_DIM4, C_DIM5,
@@ -34,6 +35,7 @@ static const short PALETTE_256[C_COUNT] = {
     38, 32, 31, 25, 24, 18,            /* nur: har qatlamdan bir pog'ona och */
     195, 117,                          /* to'lqinlar */
     137, 94, 180, 136, 223, 247, 217,  /* qum, tosh, chig'anoq */
+    229,                               /* qumdagi yorug'lik jilosi (kaustika) */
     34, 28, 153,                       /* o'tlar (2 tus), pufakcha */
     226, 214, 213, 154, 203, 195,      /* oilalar: sariq, to'q sariq, pushti, yashil-sariq, qizil, oq-moviy */
     178, 172, 170, 112, 167, 152,      /* orqa qatlam uchun xiraroq tuslar */
@@ -48,6 +50,7 @@ static const short PALETTE_8[C_COUNT] = {
     COLOR_BLUE, COLOR_BLUE, COLOR_BLUE, COLOR_BLUE, COLOR_BLUE, COLOR_BLUE,
     COLOR_WHITE, COLOR_CYAN,
     COLOR_YELLOW, COLOR_YELLOW, COLOR_WHITE, COLOR_BLACK, COLOR_WHITE, COLOR_WHITE, COLOR_MAGENTA,
+    COLOR_WHITE,
     COLOR_GREEN, COLOR_GREEN, COLOR_CYAN,
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
@@ -197,25 +200,39 @@ static void update_rays(const aquarium_t *aq)
                        sinf((float)aq->time * 0.07f + i * 1.7f) * aq->width * 0.06f;
 }
 
-/* Katak yorug'lik nuri ichidami. Nurlar suv yuzasidan pastga qiya tushadi (╱)
- * va sekin siljiydi; chuqurlashgan sari yo'qoladi. */
-static int in_light_ray(const aquarium_t *aq, int row, int x)
+/* Katakning qancha qismi yorug'lik nuri ichida: 0.0 (yo'q) .. 1.0 (to'liq).
+ * Nurlar suv yuzasidan pastga qiya tushadi va sekin siljiydi. Nur chegarasi katak
+ * ichida bo'lsa — qisman qoplanadi; draw_water buni ░ ▒ belgilar bilan chizadi,
+ * shuning uchun nur butun katakka sakramay, silliq siljiydi. Pastki uchdan birida
+ * nur asta so'nadi. */
+static float ray_coverage(const aquarium_t *aq, int row, int x)
 {
-    int fade_row = (aq->height - SAND_ROWS) * 3 / 4;
+    int   fade_row = (aq->height - SAND_ROWS) * 3 / 4;   /* shu qatordan pastda nur yo'q */
+    int   fade_start = fade_row * 2 / 3;                  /* shu qatordan so'na boshlaydi */
+    float best = 0.0f;
 
     if (row >= fade_row)
-        return 0;
+        return 0.0f;
     for (int i = 0; i < RAY_COUNT; i++) {
         float left  = ray_top_x[i] - row * 0.7f;
-        int   width = (i % 2 == 0) ? 4 : 3;
+        float right = left + ((i % 2 == 0) ? 4.0f : 3.0f);
+        /* [x, x+1) katak bilan [left, right) nurning kesishmasi uzunligi */
+        float a = left > x ? left : (float)x;
+        float b = right < x + 1 ? right : (float)(x + 1);
+        float c = b - a;
 
-        /* Pastki qismida nur ingichkalashadi */
-        if (row > fade_row * 2 / 3)
-            width -= 1;
-        if (x >= left && x < left + width)
-            return 1;
+        if (c > best)
+            best = c;
     }
-    return 0;
+    if (row > fade_start)                                 /* chuqurlikda chiziqli so'nish */
+        best *= 1.0f - (float)(row - fade_start) / (float)(fade_row - fade_start);
+    return best;
+}
+
+/* Katak nur ichida deb hisoblanadimi (yarmidan ko'pi yoritilgan) */
+static int in_light_ray(const aquarium_t *aq, int row, int x)
+{
+    return ray_coverage(aq, row, x) >= 0.5f;
 }
 
 /* (row, x) katakdagi suv fon rangi: gradient + nur */
@@ -226,6 +243,23 @@ static int water_bg(const aquarium_t *aq, int row, int x)
     if (use_256 && in_light_ray(aq, row, x))
         return C_RAY0 + layer;
     return C_WATER0 + layer;
+}
+
+/* Bitta suv katagi (256 rang): nur qoplamiga qarab bo'sh, ░, ▒ yoki to'liq nur */
+static void draw_water_cell(const aquarium_t *aq, int row, int x)
+{
+    int   layer = water_layer(aq, row);
+    float c = ray_coverage(aq, row, x);
+    int   y = aq_top + row;
+
+    if (c >= 0.75f)
+        put_cell(y, x, L' ', C_WATER0, C_RAY0 + layer, 0);            /* to'liq nur */
+    else if (use_unicode && c >= 0.4f)
+        put_cell(y, x, L'▒', C_RAY0 + layer, C_WATER0 + layer, 0);    /* yarim */
+    else if (use_unicode && c >= 0.12f)
+        put_cell(y, x, L'░', C_RAY0 + layer, C_WATER0 + layer, 0);    /* chekka */
+    else
+        put_cell(y, x, L' ', C_WATER0, water_bg(aq, row, x), 0);
 }
 
 /* Suv yuzasidagi to'lqin belgisi (vaqtga qarab siljiydi) */
@@ -254,7 +288,9 @@ static void draw_water(const aquarium_t *aq)
     for (int row = 1; row < water_rows; row++) {
         for (int x = 0; x < aq->width; x++) {
             /* 8 rangli terminalda nur fon bilan emas, siyrak '/' belgilar bilan */
-            if (!use_256 && row % 2 == 0 && in_light_ray(aq, row, x))
+            if (use_256)
+                draw_water_cell(aq, row, x);
+            else if (row % 2 == 0 && in_light_ray(aq, row, x))
                 put_cell(aq_top + row, x, glyph(L'╱', '/'), C_WAVE2, C_WATER0, A_DIM);
             else
                 put_cell(aq_top + row, x, L' ', C_WATER0, water_bg(aq, row, x), 0);
@@ -264,7 +300,17 @@ static void draw_water(const aquarium_t *aq)
 
 /* ---------------------------- Qum va o'tlar ---------------------------- */
 
-/* Qumni chizadi (generatsiya qilingan teksturadan) */
+/* Kaustika: suv yuzasi yorug'likni sindirib, tubda harakatlanuvchi yorug' dog'lar
+ * hosil qiladi. Ikki sinusoida yig'indisi yuqori bo'lgan joylar — jilo. */
+static int is_caustic(const aquarium_t *aq, int x)
+{
+    float t = (float)aq->time;
+    float v = sinf(x * 0.9f + t * 1.6f) + sinf(x * 0.37f - t * 0.9f);
+
+    return use_256 && v > 1.35f;
+}
+
+/* Qumni chizadi (generatsiya qilingan teksturadan); ustki qatorda kaustika jilolari */
 static void draw_sand(const aquarium_t *aq)
 {
     if (aq->sand == NULL)
@@ -274,11 +320,14 @@ static void draw_sand(const aquarium_t *aq)
         int bg = (r == 0) ? C_SAND_TOP_BG : C_SAND_DEEP_BG;
 
         for (int x = 0; x < aq->width; x++) {
+            int lit = (r == 0 && is_caustic(aq, x));
+
             switch (aq->sand[r * aq->width + x]) {
-            case SAND_LIGHT: put_cell(y, x, glyph(L'░', '.'), C_SAND_LIGHT, bg, 0); break;
-            case SAND_DARK:  put_cell(y, x, glyph(L'▒', ':'), C_SAND_DARK, bg, 0); break;
-            case SAND_DOT:   put_cell(y, x, L'.', C_SAND_DOT, bg, 0); break;
-            case SAND_COLON: put_cell(y, x, L':', C_SAND_DOT, bg, 0); break;
+            case SAND_LIGHT: put_cell(y, x, glyph(L'░', '.'), lit ? C_CAUSTIC : C_SAND_LIGHT, bg,
+                                      lit ? A_BOLD : 0); break;
+            case SAND_DARK:  put_cell(y, x, glyph(L'▒', ':'), lit ? C_CAUSTIC : C_SAND_DARK, bg, 0); break;
+            case SAND_DOT:   put_cell(y, x, L'.', lit ? C_CAUSTIC : C_SAND_DOT, bg, 0); break;
+            case SAND_COLON: put_cell(y, x, L':', lit ? C_CAUSTIC : C_SAND_DOT, bg, 0); break;
             case SAND_ROCK:  put_cell(y, x, glyph(L'◆', 'o'), C_ROCK, bg, A_BOLD); break;
             default:         put_cell(y, x, L'@', C_SHELL, bg, 0); break;
             }
@@ -300,10 +349,12 @@ static void draw_plants(const aquarium_t *aq)
             int   row = base - k;
             int   color = ((k + p->tone) % 2 == 0) ? C_PLANT0 : C_PLANT1;
 
-            /* Bo'g'in qaysi tomonga egilgan bo'lsa, shu belgi: ( yoki ) */
+            /* Bo'g'in qaysi tomonga egilgan bo'lsa, shu belgi: ( yoki ); deyarli tik
+             * bo'lsa | — uch holat tebranishni silliqroq ko'rsatadi */
+            wchar_t ch = (s > 0.3f) ? L')' : (s < -0.3f) ? L'(' : L'|';
+
             if (x >= 0 && x < aq->width)
-                put_cell(aq_top + row, x, s > 0 ? L')' : L'(', color,
-                         water_bg(aq, row, x), A_BOLD);
+                put_cell(aq_top + row, x, ch, color, water_bg(aq, row, x), A_BOLD);
         }
     }
 }
@@ -319,10 +370,13 @@ static void draw_bubbles(const aquarium_t *aq)
         float   risen = b->start_y - b->y;              /* necha qator ko'tarildi */
         wchar_t ch;
 
+        float   sub = b->y - (float)row;                /* katak ichidagi o'rni: -0.5 (tepa) .. 0.5 (past) */
+
         if (b->pop_timer >= 0.0f)
             ch = L'*';                                  /* yorilish */
         else if (risen < BUBBLE_GROW_ROWS)
-            ch = L'.';
+            /* Mayda pufak katak ichida ham silliq ko'tariladi: . (past) -> · -> ˙ (tepa) */
+            ch = !use_unicode ? L'.' : (sub > 0.17f) ? L'.' : (sub < -0.17f) ? L'˙' : L'·';
         else if (risen < BUBBLE_GROW_ROWS * 2.5f)
             ch = L'o';
         else

@@ -81,7 +81,7 @@ WSL'da loyiha papkasiga `/mnt/c/Users/<user>/Desktop/os-a4-safarboyev` orqali ki
   -i 1.0      yangilanish oralig'i (0.2..10)
   -n 60       ekrandagi baliqlar chegarasi (1..500)
   -u          faqat o'z jarayonlarim
-  --fps 30    kadrlar soni / soniya (10..1000)
+  --fps 120   kadrlar soni / soniya (10..240)
   --list      akvariumsiz: jarayonlarni jadval qilib chiqaradi (ps ga o'xshash)
   --no-intro  boshlang'ich introni o'tkazib yuborish
   --ascii     Unicode o'rniga oddiy ASCII belgilar
@@ -213,7 +213,7 @@ Umumiy qatlam platformani bilmaydi: unda bitta ham `#ifdef _WIN32` yo'q. Platfor
 ## Demo ssenariy (himoya uchun)
 
 1. **Windows Terminal**'da `akvarium.exe` ni oching. Intro chiqadi, keyin baliqlar suzib kiradi. Status qatorida jarayonlar soni, CPU va RAM ko'rinadi.
-2. `h` bosing. Yordam oynasida tugmalar va **o'lchangan FPS (≈30)** ko'rinadi.
+2. `h` bosing. Yordam oynasida tugmalar va **o'lchangan FPS (≈120)** ko'rinadi. 60 Hz ekranda (proyektor) `--fps 60` bilan ishga tushiring.
 3. Brauzer yoki Telegram'ni oching. 1–2 soniyada yangi baliqlar suzib kiradi va jurnalga `+ yangi: ...` yoziladi. Yopilganda baliqlar ag'darilib yuzaga chiqadi (`− tugadi: ...`).
 4. Boshqa terminalda `tools\baliq_tugish.exe 5` ni ishga tushiring. Bir xil rangli 5 ta har xil kattalikdagi baliq paydo bo'ladi. CPU'si yuqorilari tezroq suzadi, keyin birin-ketin tugaydi. Shu yerda `fork()` va `CreateProcess()` farqini tushuntiring.
 5. `/` bilan `baliq` deb filtrlang, `Tab` bilan baliqni tanlang, `Enter` bilan panelni oching (PID, PPID, oila boshi, RAM/CPU progress-barlari).

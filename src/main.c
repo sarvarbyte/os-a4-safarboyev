@@ -28,7 +28,7 @@ static void print_usage(const char *prog)
     printf("  -n %d       ekrandagi baliqlar chegarasi (1..%d)\n",
            DEFAULT_MAX_FISH, MAX_FISH_LIMIT);
     printf("  -u          faqat o'z jarayonlarim\n");
-    printf("  --fps %d    kadrlar soni / soniya (%d..%d)\n", TARGET_FPS, FPS_MIN, FPS_MAX);
+    printf("  --fps %-5d kadrlar soni / soniya (%d..%d)\n", TARGET_FPS, FPS_MIN, FPS_MAX);
     printf("  --list      akvariumsiz: jarayonlarni jadval qilib chiqaradi (ps ga o'xshash)\n");
     printf("  --no-intro  boshlang'ich introni o'tkazib yuborish\n");
     printf("  --ascii     Unicode o'rniga oddiy ASCII belgilar\n");

@@ -14,9 +14,9 @@
 #define FILTER_LEN           32    /* nom filtri uzunligi */
 
 /* ---- Animatsiya va vaqt ---- */
-#define TARGET_FPS           30    /* kadrlar soni / soniya (standart) */
+#define TARGET_FPS           120   /* kadrlar soni / soniya (standart; 120 Hz ekran uchun) */
 #define FPS_MIN              10    /* --fps uchun chegaralar */
-#define FPS_MAX              1000  /* 1000 — amalda "imkon boricha tez" (o'lchash uchun) */
+#define FPS_MAX              240   /* undan yuqorisini ekran baribir ko'rsatmaydi — CPU behuda ketmasin */
 #define MAX_FRAME_DT         0.1f  /* bitta kadrdagi eng katta vaqt qadami (pauzadan keyin sakramaslik uchun) */
 #define SPEED_FACTOR_MIN     0.25f /* +/- bilan animatsiya tezligi chegaralari */
 #define SPEED_FACTOR_MAX     4.0f

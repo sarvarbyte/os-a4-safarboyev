@@ -48,8 +48,11 @@ Jarayonlarni o'qish (yuzlab fayllar yoki API chaqiruvlari) 10–50 ms olishi mum
 ### 16. Thread'lar ma'lumotni qanday almashadi? Race condition bormi?
 Double buffer: snapshot thread'i yangi ro'yxatni o'zining xotirasida to'liq tayyorlaydi, keyin mutex ostida faqat ko'rsatkichni "tayyor" joyga qo'yadi. Asosiy sikl mutex ostida uni olib ketadi (egalik topshiriladi). Mutex ostida hech qachon sekin ish qilinmaydi, bir xil ma'lumotni ikki thread bir vaqtda o'zgartirmaydi.
 
-### 17. 30 FPS qanday ta'minlanadi va nega ekran miltillamaydi?
-Sikl "keyingi kadr vaqti" usulida: `next += 1/30`, qolgan vaqt `proc_sleep` bilan uxlanadi — kadr sekin chiqsa keyingisi kompensatsiya qiladi. Miltillamaslik: `erase()`/`clear()` ishlatilmaydi, har katak qayta yoziladi va `wnoutrefresh` + `doupdate` bilan curses faqat o'zgargan kataklarni terminalga yuboradi. O'lchangan: 30.0 FPS, CPU ~0.6%.
+### 17. FPS qanday ta'minlanadi va nega ekran miltillamaydi?
+Sikl "keyingi kadr vaqti" usulida: `next += 1/fps`, qolgan vaqt `proc_sleep` bilan uxlanadi — kadr sekin chiqsa keyingisi kompensatsiya qiladi. Standart 120 FPS (`--fps 10..240`). Harakat `dt` (o'tgan vaqt) ga ko'paytiriladi, shuning uchun FPS o'zgarsa ham baliqlar tezligi o'zgarmaydi. Miltillamaslik: `erase()`/`clear()` ishlatilmaydi, har katak qayta yoziladi va `wnoutrefresh` + `doupdate` bilan curses faqat o'zgargan kataklarni terminalga yuboradi. O'lchangan: 30 / 60 / 120 FPS aniq ushlanadi; 120 da CPU butun kompyuterning ~0.4%. Cheklovsiz rejimda dastur ~990 FPS chiqargan, lekin terminal ekranni monitor chastotasidan (120 Hz) tez chizmaydi — shuning uchun yuqori chegara 240.
+
+### 17a. Terminalda katakdan kichik harakatni qanday ko'rsatasiz?
+Katak — eng kichik "piksel". Shuning uchun oraliq holatlar belgilar bilan beriladi: nur chegarasi katakni qisman qoplasa `░` / `▒` (`render.c: ray_coverage`), mayda pufakcha katak ichida `.` → `·` → `˙` bo'lib ko'tariladi, o't `(` `|` `)` holatlari bilan tebranadi. Yuqori FPS'da bu silliq ko'rinadi.
 
 ### 18. Signal handler'da nima qilinadi va nega shuncha oz?
 Faqat `volatile sig_atomic_t` bayroq o'rnatiladi. Handler istalgan joyda (masalan `malloc` ichida) chaqirilishi mumkin, shuning uchun unda faqat async-signal-safe ishlar qilish mumkin. Chiqish asosiy siklda bayroqni ko'rib, `endwin()` bilan toza bajariladi.
