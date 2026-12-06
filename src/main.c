@@ -22,12 +22,13 @@
 /* Qisqa yordam matnini chiqaradi */
 static void print_usage(const char *prog)
 {
-    printf("Foydalanish: %s [-i SONIYA] [-n MAX_BALIQ] [-u] [--list] [--no-intro] [--ascii] [--help]\n", prog);
+    printf("Foydalanish: %s [-i SONIYA] [-n MAX_BALIQ] [-u] [--fps N] [--list] [--no-intro] [--ascii] [--help]\n", prog);
     printf("  -i %.1f      yangilanish oralig'i (%.1f..%.1f)\n",
            DEFAULT_INTERVAL, INTERVAL_MIN, INTERVAL_MAX);
     printf("  -n %d       ekrandagi baliqlar chegarasi (1..%d)\n",
            DEFAULT_MAX_FISH, MAX_FISH_LIMIT);
     printf("  -u          faqat o'z jarayonlarim\n");
+    printf("  --fps %d    kadrlar soni / soniya (%d..%d)\n", TARGET_FPS, FPS_MIN, FPS_MAX);
     printf("  --list      akvariumsiz: jarayonlarni jadval qilib chiqaradi (ps ga o'xshash)\n");
     printf("  --no-intro  boshlang'ich introni o'tkazib yuborish\n");
     printf("  --ascii     Unicode o'rniga oddiy ASCII belgilar\n");
@@ -40,6 +41,7 @@ static void config_set_defaults(config_t *cfg)
     memset(cfg, 0, sizeof(*cfg));
     cfg->interval  = DEFAULT_INTERVAL;
     cfg->max_fish  = DEFAULT_MAX_FISH;
+    cfg->fps       = TARGET_FPS;
     cfg->sort_mode = SORT_BY_RSS;
 }
 
@@ -94,6 +96,12 @@ static int parse_args(int argc, char **argv, config_t *cfg)
             if (parse_int(argv[++i], 1, MAX_FISH_LIMIT, &cfg->max_fish) != 0) {
                 fprintf(stderr, "Xato: -n qiymati 1..%d oralig'ida bo'lishi kerak\n",
                         MAX_FISH_LIMIT);
+                return -1;
+            }
+        } else if (strcmp(arg, "--fps") == 0 && i + 1 < argc) {
+            if (parse_int(argv[++i], FPS_MIN, FPS_MAX, &cfg->fps) != 0) {
+                fprintf(stderr, "Xato: --fps qiymati %d..%d oralig'ida bo'lishi kerak\n",
+                        FPS_MIN, FPS_MAX);
                 return -1;
             }
         } else {
@@ -283,11 +291,11 @@ static void measure_fps(app_t *app, double now)
     }
 }
 
-/* Asosiy sikl: 30 FPS, barqaror. Kadr vaqti monoton soat bilan o'lchanadi;
+/* Asosiy sikl: cfg->fps (standart 30), barqaror. Kadr vaqti monoton soat bilan o'lchanadi;
  * uyqu "keyingi kadr vaqti"gacha — ishlov berish qancha vaqt olsa, uyqu shuncha qisqa. */
 static void main_loop(app_t *app)
 {
-    const double frame_time = 1.0 / TARGET_FPS;
+    const double frame_time = 1.0 / app->cfg->fps;
     double       last = proc_monotonic_time();
     double       next_frame = last + frame_time;
 

@@ -77,10 +77,11 @@ WSL'da loyiha papkasiga `/mnt/c/Users/<user>/Desktop/os-a4-safarboyev` orqali ki
 ## Ishga tushirish va argumentlar
 
 ```
-./akvarium [-i SONIYA] [-n MAX_BALIQ] [-u] [--list] [--no-intro] [--ascii] [--help]
+./akvarium [-i SONIYA] [-n MAX_BALIQ] [-u] [--fps N] [--list] [--no-intro] [--ascii] [--help]
   -i 1.0      yangilanish oralig'i (0.2..10)
   -n 60       ekrandagi baliqlar chegarasi (1..500)
   -u          faqat o'z jarayonlarim
+  --fps 30    kadrlar soni / soniya (10..1000)
   --list      akvariumsiz: jarayonlarni jadval qilib chiqaradi (ps ga o'xshash)
   --no-intro  boshlang'ich introni o'tkazib yuborish
   --ascii     Unicode o'rniga oddiy ASCII belgilar

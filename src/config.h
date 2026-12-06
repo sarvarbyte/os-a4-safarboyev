@@ -14,7 +14,9 @@
 #define FILTER_LEN           32    /* nom filtri uzunligi */
 
 /* ---- Animatsiya va vaqt ---- */
-#define TARGET_FPS           30    /* kadrlar soni / soniya */
+#define TARGET_FPS           30    /* kadrlar soni / soniya (standart) */
+#define FPS_MIN              10    /* --fps uchun chegaralar */
+#define FPS_MAX              1000  /* 1000 — amalda "imkon boricha tez" (o'lchash uchun) */
 #define MAX_FRAME_DT         0.1f  /* bitta kadrdagi eng katta vaqt qadami (pauzadan keyin sakramaslik uchun) */
 #define SPEED_FACTOR_MIN     0.25f /* +/- bilan animatsiya tezligi chegaralari */
 #define SPEED_FACTOR_MAX     4.0f
@@ -82,6 +84,7 @@ typedef enum {
 typedef struct {
     double      interval;     /* -i: snapshot oralig'i, soniya */
     int         max_fish;     /* -n: ekrandagi baliqlar chegarasi */
+    int         fps;          /* --fps: kadrlar soni / soniya */
     int         only_mine;    /* -u / 'u': faqat o'z jarayonlarim */
     int         list_mode;    /* --list: akvariumsiz jadval rejimi */
     int         no_intro;     /* --no-intro: introni o'tkazib yuborish */
