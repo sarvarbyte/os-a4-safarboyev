@@ -35,35 +35,54 @@ void aquarium_free(aquarium_t *aq)
     aq->fish_count = aq->fish_capacity = 0;
 }
 
-/* Suv yuzasi hozir qaysi qatorda (butun son) */
-int aquarium_surface_row(const aquarium_t *aq)
-{
-    return (int)lroundf(aq->surface);
-}
-
-/* Baliqlar suza oladigan maydon: suv yuzasidan pastda, qumdan yuqorida.
- * Yuzasi RAM'ga qarab siljiydi, shuning uchun maydon ham u bilan o'zgaradi. */
+/* Baliqlar suza oladigan maydon: suv yuzasidan (0-qator) pastda, qumdan yuqorida */
 void aquarium_swim_area(const aquarium_t *aq, swim_area_t *area)
 {
     area->width  = aq->width;
-    area->top    = (float)(aquarium_surface_row(aq) + 1);
+    area->top    = 1.0f;
     area->bottom = (float)(aq->height - SAND_ROWS - 1);
+    area->depth_lo_kb = aq->depth_lo_kb ? aq->depth_lo_kb : DEPTH_MIN_KB;
+    area->depth_hi_kb = aq->depth_hi_kb ? aq->depth_hi_kb : DEPTH_MAX_KB;
 }
 
-/* Suv sathi qayerda bo'lishi kerak (qator). Band RAM ko'p — suv to'la (0-qator);
- * bo'sh RAM ko'paygan sari tepada "havo" qatlami kattalashadi. */
-static float target_surface(const aquarium_t *aq)
+/* Chuqurlik shkalasini ekrandagi baliqlarga moslaydi: eng kichik RSS — tepada,
+ * eng kattasi — tubda (logarifmik). Oraliq sezilarli o'zgarsa, baliqlar yangi
+ * chuqurlikka silliq suzib o'tadi (wander_timer = 0 — darhol yangi manzil). */
+static void update_depth_range(aquarium_t *aq, const proc_list_t *list, const char *visible)
 {
-    int   water_rows = aq->height - SAND_ROWS;
-    float free_share, k;
+    unsigned long lo = 0, hi = 0;
+    float         ratio, old_lo, old_hi;
 
-    if (aq->mem_total_kb == 0)
-        return 0.0f;                                   /* hali ma'lumot yo'q */
-    free_share = (float)aq->mem_avail_kb / (float)aq->mem_total_kb;
-    k = free_share / AIR_FULL_FREE;                    /* 0 .. 1 (50% bo'sh = 1) */
-    if (k > 1.0f)
-        k = 1.0f;
-    return k * AIR_MAX_SHARE * water_rows;
+    for (int i = 0; i < list->count; i++) {
+        unsigned long rss = list->items[i].rss_kb;
+
+        if (!visible[i] || rss == 0)
+            continue;
+        if (lo == 0 || rss < lo) lo = rss;
+        if (rss > hi) hi = rss;
+    }
+    if (lo == 0)
+        return;                                         /* ekranda baliq yo'q */
+    lo = (unsigned long)(lo * 0.8f);                    /* chekkalarda ozgina joy */
+    hi = (unsigned long)(hi * 1.25f);
+    ratio = (float)hi / (float)(lo ? lo : 1);
+    if (ratio < DEPTH_MIN_RATIO) {                      /* juda tor — o'rtasidan kengaytiramiz */
+        float grow = sqrtf(DEPTH_MIN_RATIO / ratio);
+
+        lo = (unsigned long)(lo / grow);
+        hi = (unsigned long)(hi * grow);
+    }
+    if (lo < 1)
+        lo = 1;
+    /* Oz o'zgarishga e'tibor bermaymiz (25% dan kam) — baliqlar behuda tebranmasin */
+    old_lo = (float)(aq->depth_lo_kb ? aq->depth_lo_kb : 1);
+    old_hi = (float)(aq->depth_hi_kb ? aq->depth_hi_kb : 1);
+    if (aq->depth_lo_kb && fabsf(log10f(lo / old_lo)) < 0.1f && fabsf(log10f(hi / old_hi)) < 0.1f)
+        return;
+    aq->depth_lo_kb = lo;
+    aq->depth_hi_kb = hi;
+    for (int i = 0; i < aq->fish_count; i++)
+        aq->fish[i].wander_timer = 0.0f;
 }
 
 /* To'lqin kuchi qanday bo'lishi kerak: butun tizim CPU'si, 0..1 */
@@ -74,13 +93,12 @@ static float target_storm(const aquarium_t *aq)
     return k > 1.0f ? 1.0f : k;
 }
 
-/* Sath va to'lqinni yangi qiymatga silliq yaqinlashtiradi (sakramasin) */
+/* To'lqin kuchini yangi qiymatga silliq yaqinlashtiradi (sakramasin) */
 static void update_water_state(aquarium_t *aq, float dt)
 {
-    float a = dt / LEVEL_LERP_TIME, b = dt / STORM_LERP_TIME;
+    float b = dt / STORM_LERP_TIME;
 
-    aq->surface += (target_surface(aq) - aq->surface) * (a > 1.0f ? 1.0f : a);
-    aq->storm   += (target_storm(aq) - aq->storm) * (b > 1.0f ? 1.0f : b);
+    aq->storm += (target_storm(aq) - aq->storm) * (b > 1.0f ? 1.0f : b);
 }
 
 /* ---------------------------- Bezaklar ---------------------------- */
@@ -354,13 +372,13 @@ static float overlap_area(const fish_t *a, const fish_t *b)
 static void place_in_free_spot(aquarium_t *aq, fish_t *f, const swim_area_t *area)
 {
     float best_x = f->x, best_y = f->y, best_cost = -1.0f;
-    float max_y = area->bottom - fish_height(f) + 1;
 
     for (int attempt = 0; attempt < PLACE_ATTEMPTS; attempt++) {
         float cost = 0.0f;
 
+        /* Chuqurlik RAM bo'yicha aniqlangan — faqat gorizontal joy tanlanadi */
         f->x = rand_range(0.0f, (float)(area->width - fish_width(f)));
-        f->y = rand_range(area->top + 1.0f, max_y > area->top + 1.0f ? max_y : area->top + 1.0f);
+        f->y = fish_depth_y(f, area);
         for (int i = 0; i < aq->fish_count; i++)
             if (&aq->fish[i] != f)
                 cost += overlap_area(f, &aq->fish[i]);
@@ -460,6 +478,7 @@ void aquarium_sync(aquarium_t *aq, snapshot_t *snap)
     }
     qsort(list->items, list->count, sizeof(proc_info_t), compare_pid);
     aq->visible_count = choose_visible(aq, list, visible);
+    update_depth_range(aq, list, visible);
     if (aq->synced)
         log_changes(aq, &aq->procs, list);   /* birinchi marta jurnalga yozilmaydi */
 
@@ -509,7 +528,7 @@ static void spawn_bubble(aquarium_t *aq, float x, float y)
 static void update_bubbles(aquarium_t *aq, float dt)
 {
     int   kept = 0;
-    float top = (float)(aquarium_surface_row(aq) + 1);   /* yuzadan bitta pastda yoriladi */
+    float top = 1.0f;                                    /* yuzadan bitta pastda yoriladi */
 
     aq->bubble_timer -= dt;
     if (aq->bubble_timer <= 0.0f) {

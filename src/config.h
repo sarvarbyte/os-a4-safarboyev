@@ -60,10 +60,11 @@
 #define LABEL_LEN            8     /* baliq ustidagi nom uzunligi */
 #define PLACE_ATTEMPTS       12    /* boshlang'ich joy uchun tasodifiy nomzodlar soni */
 
-/* ---- Suv sathi = band RAM, to'lqinlar = CPU ---- */
-#define AIR_MAX_SHARE        0.4f  /* RAM ko'p bo'sh bo'lsa: suv ustidagi havo — suv qismining 40% i */
-#define AIR_FULL_FREE        0.5f  /* bo'sh RAM shu ulushga (50%) yetsa — eng past sath */
-#define LEVEL_LERP_TIME      1.5f  /* sath yangi qiymatga ~1.5 s da silliq o'tadi */
+/* ---- Chuqurlik = RAM (logarifmik shkala), to'lqinlar = CPU ---- */
+#define DEPTH_MIN_KB         1024UL                /* boshlang'ich oraliq (snapshot'gacha): 1 MB .. */
+#define DEPTH_MAX_KB         (2UL * 1024 * 1024)   /* .. 2 GB; keyin ekrandagi baliqlarga moslashadi */
+#define DEPTH_MIN_RATIO      10.0f /* oraliq kamida 10 barobar (bir "o'nlik") — juda tor bo'lmasin */
+#define DEPTH_JITTER         1.5f  /* o'z chuqurligi atrofida shuncha qator erkin suzadi */
 #define STORM_FULL_CPU       50.0  /* butun tizim CPU shu foizda — eng kuchli to'lqin */
 #define STORM_LERP_TIME      1.0f
 

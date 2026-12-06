@@ -58,9 +58,13 @@ typedef struct {
     int   width;             /* kenglik, katak */
     float top;               /* baliq chiqa oladigan eng yuqori qator */
     float bottom;            /* eng pastki qator (qum ustida) */
+    unsigned long depth_lo_kb;   /* shu RSS — eng tepada (ekrandagi eng kichik baliq) */
+    unsigned long depth_hi_kb;   /* shu RSS — eng pastda (ekrandagi eng katta baliq) */
 } swim_area_t;
 
 fish_size_t fish_size_from_rss(unsigned long rss_kb);
+float fish_depth_fraction(unsigned long rss_kb, unsigned long lo_kb, unsigned long hi_kb);
+float fish_depth_y(const fish_t *f, const swim_area_t *area);
 
 void  fish_init(fish_t *f, const proc_info_t *p, int family, int family_pid,
                 const swim_area_t *area, int entering);

@@ -54,8 +54,8 @@ Sikl "keyingi kadr vaqti" usulida: `next += 1/fps`, qolgan vaqt `proc_sleep` bil
 ### 17a. Terminalda katakdan kichik harakatni qanday ko'rsatasiz?
 Katak — eng kichik "piksel". Shuning uchun oraliq holatlar belgilar bilan beriladi: nur chegarasi katakni qisman qoplasa `░` / `▒` (`render.c: ray_coverage`), mayda pufakcha katak ichida `.` → `·` → `˙` bo'lib ko'tariladi, o't `(` `|` `)` holatlari bilan tebranadi. Yuqori FPS'da bu silliq ko'rinadi.
 
-### 17b. Suv sathi va to'lqinlar nimani ko'rsatadi?
-Sath — band RAM: `bo'sh ulush = MemAvailable / MemTotal` (Windows'da `GlobalMemoryStatusEx`). Bo'sh RAM 50% va undan ko'p bo'lsa havo qatlami eng katta (suv qismining 40%), RAM to'lgan sari suv to'ladi (`aquarium.c: target_surface`). To'lqin kuchi — butun tizim CPU'si (50% da eng kuchli, `target_storm`). Ikkalasi ham sakramaydi: ~1–1.5 s da silliq o'tadi (lerp). Baliqlar suzadigan maydonning tepasi suv yuzasi bilan birga siljiydi.
+### 17b. Baliq chuqurligi va to'lqinlar nimani ko'rsatadi?
+Chuqurlik — jarayonning RSS'i, logarifmik shkalada: `k = (log RSS − log lo) / (log hi − log lo)`, 0 — tepa, 1 — tub (`fish.c: fish_depth_fraction`). `lo`/`hi` — ekrandagi eng kichik va eng katta baliq (`aquarium.c: update_depth_range`), shuning uchun baliqlar butun balandlikka taqsimlanadi. Logarifm kerak, chunki RSS 5 MB dan 2 GB gacha (400 barobar) farq qiladi — chiziqli shkalada bitta katta jarayon hammani tepaga siqib qo'yardi. Chap chetdagi chizg'ich xuddi shu formula bilan chiziladi. To'lqin kuchi — butun tizim CPU'si (50% da eng kuchli, `target_storm`), ~1 s da silliq o'zgaradi.
 
 ### 18. Signal handler'da nima qilinadi va nega shuncha oz?
 Faqat `volatile sig_atomic_t` bayroq o'rnatiladi. Handler istalgan joyda (masalan `malloc` ichida) chaqirilishi mumkin, shuning uchun unda faqat async-signal-safe ishlar qilish mumkin. Chiqish asosiy siklda bayroqni ko'rib, `endwin()` bilan toza bajariladi.

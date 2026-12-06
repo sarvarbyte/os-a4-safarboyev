@@ -148,13 +148,37 @@ static float target_speed(const fish_t *f)
     return v;
 }
 
+/* RAM'ga qarab nisbiy chuqurlik: 0 — eng tepa (lo_kb), 1 — eng tub (hi_kb).
+ * Shkala logarifmik: 10 MB -> 100 MB va 100 MB -> 1 GB bir xil masofada —
+ * aks holda bitta 2 GB'lik jarayon hamma boshqalarni tepaga siqib qo'yardi.
+ * render.c chap chetdagi o'lchov chizig'ini ham shu funksiya bilan chizadi. */
+float fish_depth_fraction(unsigned long rss_kb, unsigned long lo_kb, unsigned long hi_kb)
+{
+    float lo = log10f((float)lo_kb), hi = log10f((float)hi_kb);
+    float k  = (log10f((float)(rss_kb > 1 ? rss_kb : 1)) - lo) / (hi - lo);
+
+    return k < 0.0f ? 0.0f : (k > 1.0f ? 1.0f : k);
+}
+
+/* Baliq qaysi qatorda suzishi kerak: RAM chuqurligi + biroz tasodifiy siljish
+ * (hammasi bitta chiziqda tizilib qolmasin). Baliqning o'rtasi shkalaga to'g'ri keladi. */
+float fish_depth_y(const fish_t *f, const swim_area_t *area)
+{
+    float k = fish_depth_fraction(f->info.rss_kb, area->depth_lo_kb, area->depth_hi_kb);
+    float center = area->top + k * (area->bottom - area->top);
+    float y      = center - (fish_height(f) - 1) / 2.0f + rand_range(-DEPTH_JITTER, DEPTH_JITTER);
+    float max_y  = area->bottom - fish_height(f) + 1;
+
+    if (y > max_y) y = max_y;
+    if (y < area->top) y = area->top;
+    return y;
+}
+
 /* Yangi baliqni jarayon ma'lumotidan yaratadi.
  * entering = 1 — chetdan suzib kiradi, 0 — tasodifiy joyda paydo bo'ladi. */
 void fish_init(fish_t *f, const proc_info_t *p, int family, int family_pid,
                const swim_area_t *area, int entering)
 {
-    float max_y;
-
     memset(f, 0, sizeof(*f));
     f->info       = *p;
     f->family     = family;
@@ -168,13 +192,12 @@ void fish_init(fish_t *f, const proc_info_t *p, int family, int family_pid,
 
     /* Har baliqning o'z to'lqini — hammasi bir xil tebranmasin */
     f->wave_phase = rand_range(0.0f, 2.0f * PI_F);
-    f->wave_amp   = (f->size == FISH_WHALE) ? rand_range(0.2f, 0.5f) : rand_range(0.3f, 1.0f);
+    f->wave_amp   = (f->size == FISH_WHALE) ? rand_range(0.2f, 0.4f) : rand_range(0.2f, 0.7f);  /* kichik — chuqurlik o'qilsin */
     f->wave_freq  = rand_range(0.5f, 1.4f);
     f->tail_phase = rand_range(0.0f, 2.0f);
     f->wander_timer = rand_range(WANDER_MIN_TIME, WANDER_MAX_TIME);
 
-    max_y = area->bottom - fish_height(f) + 1;
-    f->base_y = f->target_y = rand_range(area->top, max_y > area->top ? max_y : area->top);
+    f->base_y = f->target_y = fish_depth_y(f, area);     /* katta RAM — chuqurroqda */
     f->y = f->base_y;
     if (entering) {
         /* Chetdan har xil masofadan kirib, akvarium ichidagi tasodifiy joygacha suzadi —
@@ -280,7 +303,7 @@ static void update_vertical(fish_t *f, float dt, const swim_area_t *area)
     if (f->info.state != PS_STOPPED) {
         f->wander_timer -= dt;
         if (f->wander_timer <= 0.0f) {
-            f->target_y = rand_range(area->top, max_y > area->top ? max_y : area->top);
+            f->target_y = fish_depth_y(f, area);          /* RAM o'zgargan bo'lsa — yangi chuqurlik */
             f->wander_timer = rand_range(WANDER_MIN_TIME, WANDER_MAX_TIME);
         }
         f->base_y += (f->target_y - f->base_y) * (dt * 0.3f);

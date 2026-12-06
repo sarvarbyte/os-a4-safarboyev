@@ -24,8 +24,7 @@ enum {
     C_FAM0, C_FAM1, C_FAM2, C_FAM3, C_FAM4, C_FAM5,
     C_DIM0, C_DIM1, C_DIM2, C_DIM3, C_DIM4, C_DIM5,
     C_ICE, C_ICE_MARK, C_ZOMBIE, C_LABEL,
-    C_NEW, C_NEW_FISH, C_HALO_NEW, C_HALO_DEAD,
-    C_AIR, C_SPRAY,
+    C_NEW, C_NEW_FISH, C_HALO_NEW, C_HALO_DEAD, C_SCALE,
     C_PANEL_BG, C_PANEL_FG, C_BORDER, C_TITLE, C_GOOD, C_BAD, C_WARN, C_BAR_EMPTY, C_MUTED,
     C_INTRO0, C_INTRO1,
     C_COUNT
@@ -43,7 +42,7 @@ static const short PALETTE_256[C_COUNT] = {
     178, 172, 170, 112, 167, 152,      /* orqa qatlam uchun xiraroq tuslar */
     123, 231, 248, 252,                /* muz, muz belgisi, zombi, yorliq */
     231, 231, 28, 124,                 /* yangi/tugagan jarayon: oq yorliq va miltillash, yashil va qizil maydon */
-    235, 152,                          /* suv ustidagi havo, to'lqin sachratqisi */
+    152,                               /* chuqurlik (RAM) o'lchov chizig'i */
     235, 252, 74, 220, 77, 203, 220, 240, 245,   /* panellar */
     226, 214,                          /* intro */
 };
@@ -59,8 +58,7 @@ static const short PALETTE_8[C_COUNT] = {
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
     COLOR_CYAN, COLOR_WHITE, COLOR_WHITE, COLOR_WHITE,
-    COLOR_WHITE, COLOR_WHITE, COLOR_GREEN, COLOR_RED,
-    COLOR_BLACK, COLOR_CYAN,
+    COLOR_WHITE, COLOR_WHITE, COLOR_GREEN, COLOR_RED, COLOR_CYAN,
     COLOR_BLACK, COLOR_WHITE, COLOR_CYAN, COLOR_YELLOW, COLOR_GREEN, COLOR_RED, COLOR_YELLOW,
     COLOR_WHITE, COLOR_WHITE,
     COLOR_YELLOW, COLOR_YELLOW,
@@ -213,15 +211,12 @@ static void update_rays(const aquarium_t *aq)
  * nur asta so'nadi. */
 static float ray_coverage(const aquarium_t *aq, int row, int x)
 {
-    int   surf = aquarium_surface_row(aq);
-    int   depth = row - surf;                             /* nur suv yuzasidan boshlanadi */
-    int   fade_row = (aq->height - SAND_ROWS - surf) * 3 / 4;   /* shu chuqurlikdan pastda nur yo'q */
-    int   fade_start = fade_row * 2 / 3;                  /* shu chuqurlikdan so'na boshlaydi */
+    int   fade_row = (aq->height - SAND_ROWS) * 3 / 4;   /* shu qatordan pastda nur yo'q */
+    int   fade_start = fade_row * 2 / 3;                  /* shu qatordan so'na boshlaydi */
     float best = 0.0f;
 
-    if (depth <= 0 || depth >= fade_row)
+    if (row >= fade_row)
         return 0.0f;
-    row = depth;
     for (int i = 0; i < RAY_COUNT; i++) {
         float left  = ray_top_x[i] - row * 0.7f;
         float right = left + ((i % 2 == 0) ? 4.0f : 3.0f);
@@ -280,9 +275,7 @@ static void update_halos(const aquarium_t *aq)
             continue;
         h->x0 = x - HALO_PAD_X;
         h->x1 = x + fish_width(f) - 1 + HALO_PAD_X;
-        h->y0 = y - HALO_PAD_Y;
-        if (h->y0 < aquarium_surface_row(aq))
-            h->y0 = aquarium_surface_row(aq);           /* havoga chiqmasin */
+        h->y0 = y - HALO_PAD_Y < 0 ? 0 : y - HALO_PAD_Y;
         h->y1 = y + fish_height(f) - 1 + HALO_PAD_Y;
         if (h->y1 > bottom)
             h->y1 = bottom;
@@ -358,30 +351,16 @@ static void draw_wave_cell(const aquarium_t *aq, int row, int x)
         put_cell(aq_top + row, x, glyph(L'˜', '-'), C_WAVE2, bg, 0);
 }
 
-/* Suv ustidagi havo katagi. Kuchli to'lqinda eng baland cho'qqilar
- * yuzadan bir qator yuqoriga sachraydi. */
-static void draw_air_cell(const aquarium_t *aq, int row, int x, int surf)
-{
-    if (row == surf - 1 && aq->storm > 0.3f && wave_value(aq, x) > 1.6f - 0.5f * aq->storm)
-        put_cell(aq_top + row, x, glyph(L'·', '.'), C_SPRAY, C_AIR, A_BOLD);
-    else
-        put_cell(aq_top + row, x, L' ', C_WATER0, C_AIR, 0);
-}
-
-/* Butun suvni chizadi: havo (bo'sh RAM), yuzadagi to'lqinlar (CPU), gradient va nurlar */
+/* Butun suvni chizadi: yuzadagi to'lqinlar (CPU), gradient va nurlar */
 static void draw_water(const aquarium_t *aq)
 {
     int water_rows = aq->height - SAND_ROWS;
-    int surf = aquarium_surface_row(aq);
 
     update_rays(aq);
     update_halos(aq);
-    for (int row = 0; row < surf && row < water_rows; row++)
-        for (int x = 0; x < aq->width; x++)
-            draw_air_cell(aq, row, x, surf);
     for (int x = 0; x < aq->width; x++)
-        draw_wave_cell(aq, surf, x);
-    for (int row = surf + 1; row < water_rows; row++) {
+        draw_wave_cell(aq, 0, x);
+    for (int row = 1; row < water_rows; row++) {
         for (int x = 0; x < aq->width; x++) {
             /* 8 rangli terminalda nur fon bilan emas, siyrak '/' belgilar bilan */
             if (use_256)
@@ -610,9 +589,9 @@ static int draw_label(const aquarium_t *aq, char *busy, const fish_t *f, int sel
     if (x < 0) x = 0;
     if (x + len > aq->width) x = aq->width - len;
     row = (int)lroundf(f->y) - 1;                    /* baliq ustida */
-    if (row <= aquarium_surface_row(aq))
-        row = (int)lroundf(f->y) + fish_height(f);   /* tepada suv yo'q — ostida */
-    if (row <= aquarium_surface_row(aq) || row >= aq->height - SAND_ROWS)
+    if (row < 1)
+        row = (int)lroundf(f->y) + fish_height(f);   /* joy yo'q — ostida */
+    if (row < 1 || row >= aq->height - SAND_ROWS)
         return 0;
     if (!selected && !is_new && !is_dead && !label_fits(aq, busy, row, x, len))
         return 0;
@@ -692,6 +671,47 @@ static void draw_labels(const aquarium_t *aq)
             break;
         done[best] = 1;
         draw_label(aq, busy_buf, &aq->fish[best], 0);
+    }
+}
+
+/* ---------------------------- O'lchov chizig'i ---------------------------- */
+
+/* Chap chetdagi chuqurlik shkalasi: baliq chuqurligi RAM'ini bildiradi.
+ * Oraliq ekrandagi baliqlarga moslashadi, shuning uchun 1-2-5 qatoridagi
+ * belgilardan faqat oraliqqa tushganlari chiziladi (bir-biriga juda yaqinlari tashlanadi).
+ * Belgilar fish_depth_fraction bilan joylashadi — baliqlar bilan bir xil formula. */
+static void draw_depth_scale(const aquarium_t *aq)
+{
+    static const struct { unsigned long kb; const char *text; } marks[] = {
+        { 1024UL, "1 MB" },      { 2048UL, "2 MB" },      { 5120UL, "5 MB" },
+        { 10240UL, "10 MB" },    { 20480UL, "20 MB" },    { 51200UL, "50 MB" },
+        { 102400UL, "100 MB" },  { 204800UL, "200 MB" },  { 512000UL, "500 MB" },
+        { 1048576UL, "1 GB" },   { 2097152UL, "2 GB" },   { 5242880UL, "5 GB" },
+    };
+    swim_area_t area;
+    int         last_row = -10;
+
+    aquarium_swim_area(aq, &area);
+    for (int row = 1; row <= (int)area.bottom; row++)    /* vertikal chiziq */
+        put_cell(aq_top + row, 0, glyph(L'│', '|'), C_SCALE, water_bg(aq, row, 0), 0);
+    for (size_t i = 0; i < sizeof(marks) / sizeof(marks[0]); i++) {
+        float k;
+        int   row;
+
+        if (marks[i].kb < area.depth_lo_kb || marks[i].kb > area.depth_hi_kb)
+            continue;                                     /* oraliqdan tashqarida */
+        k = fish_depth_fraction(marks[i].kb, area.depth_lo_kb, area.depth_hi_kb);
+        row = (int)lroundf(area.top + k * (area.bottom - area.top));
+        if (row - last_row < 2)
+            continue;                                     /* oldingisiga juda yaqin */
+        last_row = row;
+        put_cell(aq_top + row, 0, glyph(L'├', '+'), C_SCALE, water_bg(aq, row, 0), A_BOLD);
+        int c;
+
+        for (c = 0; marks[i].text[c] != '\0'; c++)
+            put_cell(aq_top + row, 1 + c, (wchar_t)marks[i].text[c], C_SCALE,
+                     water_bg(aq, row, 1 + c), A_BOLD);
+        put_cell(aq_top + row, 1 + c, L' ', C_SCALE, water_bg(aq, row, 1 + c), 0);  /* ajratuvchi */
     }
 }
 
@@ -881,7 +901,7 @@ static void draw_help(const view_t *view)
         { "/", "nom bo'yicha filtr" },             { "+ / -", "animatsiya tezligi" },
         { "p", "pauza" },                          { "h", "shu yordam" },
         { "q", "chiqish" },
-        { "suv sathi", "band RAM (to'la = ko'p band)" }, { "to'lqinlar", "CPU yuklamasi" },
+        { "chuqurlik", "RAM (chapda shkala)" }, { "to'lqinlar", "CPU yuklamasi" },
         { "yashil maydon", "yangi jarayon (5 s)" },    { "qizil maydon", "tugagan jarayon" },
     };
     int rows = (int)(sizeof(keys) / sizeof(keys[0]));
@@ -938,6 +958,7 @@ void render_frame(const aquarium_t *aq, const view_t *view)
     draw_bubbles(aq);
     draw_all_fish(aq);
     draw_labels(aq);
+    draw_depth_scale(aq);
     draw_status(aq, view);
     draw_log(aq);
     if (view->show_info)
