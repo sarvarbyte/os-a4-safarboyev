@@ -11,18 +11,61 @@
 #define INTERVAL_MAX         10.0
 #define DEFAULT_MAX_FISH     60    /* ekrandagi baliqlar chegarasi */
 #define MAX_FISH_LIMIT       500   /* -n uchun yuqori chegara */
+#define FILTER_LEN           32    /* nom filtri uzunligi */
 
-/* ---- Animatsiya ---- */
+/* ---- Animatsiya va vaqt ---- */
 #define TARGET_FPS           30    /* kadrlar soni / soniya */
+#define MAX_FRAME_DT         0.1f  /* bitta kadrdagi eng katta vaqt qadami (pauzadan keyin sakramaslik uchun) */
+#define SPEED_FACTOR_MIN     0.25f /* +/- bilan animatsiya tezligi chegaralari */
+#define SPEED_FACTOR_MAX     4.0f
+#define INTRO_TIME           1.4f  /* intro davomiyligi, s */
 
-/* ---- Terminal ---- */
+/* ---- Terminal va ekran tuzilmasi ---- */
 #define MIN_COLS             80    /* minimal terminal kengligi */
 #define MIN_ROWS             24    /* minimal terminal balandligi */
+#define STATUS_HEIGHT        3     /* yuqoridagi status ramkasi */
+#define LOG_LINES            4     /* jurnalda ko'rinadigan hodisalar */
+#define LOG_HEIGHT           (LOG_LINES + 2)
+#define INFO_WIDTH           38    /* o'ngdagi ma'lumot paneli kengligi */
+#define INFO_HEIGHT          14
 
 /* ---- Baliq o'lchami darajalari (RSS chegaralari, KB) ---- */
 #define RSS_SMALL_KB         (10UL * 1024)    /* < 10 MB  — mayda */
 #define RSS_MEDIUM_KB        (100UL * 1024)   /* < 100 MB — kichik */
 #define RSS_WHALE_KB         (500UL * 1024)   /* < 500 MB — o'rta, undan katta — kit */
+
+/* ---- Baliq harakati (katak/soniya) ---- */
+#define FISH_SPEED_MIN       1.2f  /* CPU = 0 bo'lsa ham sekin suzadi */
+#define FISH_SPEED_MAX       16.0f /* CPU = 100% */
+#define BACK_LAYER_SPEED     0.6f  /* orqa qatlam sekinroq (parallaks) */
+#define SPEED_LERP_TIME      1.0f  /* yangi tezlikka ~1 s da silliq o'tish */
+#define TURN_TIME            0.6f  /* burilish (sekinlash + burilish + tezlanish) */
+#define GROW_TIME            0.8f  /* o'lcham o'zgarganda "o'sish" effekti */
+#define WANDER_MIN_TIME      4.0f  /* yangi chuqurlik tanlash oralig'i */
+#define WANDER_MAX_TIME      10.0f
+#define ENTER_SPEED          9.0f  /* kirish animatsiyasi tezligi */
+#define DYING_RISE_SPEED     3.0f  /* o'lgan baliq yuzaga ko'tarilish tezligi */
+#define DYING_FLIP_TIME      0.5f  /* ag'darilishdan oldin to'xtash */
+#define FADE_TIME            0.7f  /* yuzada xiralashib yo'qolish */
+#define ZOMBIE_SINK_SPEED    0.8f  /* skelet qumga cho'kish tezligi */
+#define FAMILY_COLORS        6     /* oilalar uchun ranglar soni */
+#define MAX_FAMILY_DEPTH     64    /* PPID zanjiri bo'ylab ko'pi bilan qadam (sikldan himoya) */
+#define BACK_LAYER_EVERY     3     /* har 3 PID'dan biri orqa qatlamda: pid % 3 == 0 */
+#define LABEL_LEN            8     /* baliq ustidagi nom uzunligi */
+#define PLACE_ATTEMPTS       12    /* boshlang'ich joy uchun tasodifiy nomzodlar soni */
+
+/* ---- Bezak ---- */
+#define WATER_LAYERS         6     /* suv gradienti qatlamlari */
+#define SAND_ROWS            2
+#define PLANT_MIN            3
+#define PLANT_MAX            5
+#define PLANT_MAX_HEIGHT     7
+#define RAY_COUNT            3     /* yorug'lik nurlari */
+#define MAX_BUBBLES          96
+#define BUBBLE_SPAWN_TIME    0.30f /* tasodifiy pufakcha oralig'i, s */
+#define BUBBLE_TRAIL_TIME    0.08f /* kirayotgan baliq ortidagi iz oralig'i */
+#define BUBBLE_RISE_SPEED    3.5f
+#define BUBBLE_POP_TIME      0.25f
 
 /* ---- --list rejimi ---- */
 #define LIST_SAMPLE_MS       500   /* CPU% uchun ikki snapshot orasidagi pauza */
@@ -33,14 +76,17 @@ typedef enum {
     SORT_BY_CPU
 } sort_mode_t;
 
-/* Dastur sozlamalari — main.c argumentlardan to'ldiradi */
+/* Dastur sozlamalari — main.c argumentlardan to'ldiradi, ui.c ish paytida o'zgartiradi */
 typedef struct {
-    double      interval;    /* -i: snapshot oralig'i, soniya */
-    int         max_fish;    /* -n: ekrandagi baliqlar chegarasi */
-    int         only_mine;   /* -u: faqat o'z jarayonlarim */
-    int         list_mode;   /* --list: akvariumsiz jadval rejimi */
-    int         no_intro;    /* --no-intro: introni o'tkazib yuborish */
-    sort_mode_t sort_mode;   /* RSS yoki CPU bo'yicha saralash */
+    double      interval;     /* -i: snapshot oralig'i, soniya */
+    int         max_fish;     /* -n: ekrandagi baliqlar chegarasi */
+    int         only_mine;    /* -u / 'u': faqat o'z jarayonlarim */
+    int         list_mode;    /* --list: akvariumsiz jadval rejimi */
+    int         no_intro;     /* --no-intro: introni o'tkazib yuborish */
+    int         force_ascii;  /* --ascii: Unicode o'rniga ASCII sprite'lar */
+    int         show_kernel;  /* 'K': kernel thread'larni ko'rsatish */
+    sort_mode_t sort_mode;    /* 'o': RSS yoki CPU bo'yicha saralash */
+    char        filter[FILTER_LEN];  /* '/': nom bo'yicha filtr (bo'sh = yo'q) */
 } config_t;
 
 #endif /* CONFIG_H */

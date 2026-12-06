@@ -1,12 +1,16 @@
 /*
  * fish.h — bitta baliq: sprite tanlash, holat va harakat.
  * Har bir baliq bitta jarayonga (PID + nom) mos keladi.
- * To'liq tuzilma 3-4-bosqichlarda kengaytiriladi.
  */
 #ifndef FISH_H
 #define FISH_H
 
+#include <wchar.h>
+
 #include "proc.h"
+
+#define SPRITE_MAX_W   16   /* eng keng sprite (kit) + nol belgi */
+#define SPRITE_MAX_H   3    /* eng baland sprite (kit) */
 
 /* Baliq o'lchami darajasi — RSS bo'yicha (TZ 4.2) */
 typedef enum {
@@ -16,6 +20,58 @@ typedef enum {
     FISH_WHALE    /* >= 500 MB  */
 } fish_size_t;
 
+/* Baliqning hayot bosqichi (animatsiya uchun) */
+typedef enum {
+    FISH_SWIMMING,   /* oddiy suzish */
+    FISH_ENTERING,   /* yangi jarayon: chetdan suzib kirmoqda */
+    FISH_DYING,      /* jarayon tugadi: ag'darilib yuzaga ko'tarilmoqda */
+    FISH_LEAVING     /* jarayon tirik, lekin ekrandan chiqarildi (filtr/saralash) */
+} fish_mode_t;
+
+typedef struct {
+    proc_info_t info;        /* jarayonning oxirgi ma'lumoti */
+    int         family;      /* oila rangi indeksi, 0..FAMILY_COLORS-1 */
+    int         family_pid;  /* oila boshining PID'i */
+    int         layer;       /* 0 — orqa qatlam (xira), 1 — oldingi qatlam */
+    fish_mode_t mode;
+    float       mode_timer;  /* joriy bosqichda o'tgan vaqt */
+
+    float x, y;              /* chap-yuqori burchak, akvarium koordinatalarida (float!) */
+    float speed;             /* joriy tezlik, katak/s (doim >= 0) */
+    int   dir;               /* +1 — o'ngga, -1 — chapga */
+    float base_y;            /* to'lqinsimon harakat markazi */
+    float target_y;          /* base_y sekin shu chuqurlikka suzadi */
+    float wander_timer;      /* yangi chuqurlik tanlashgacha qolgan vaqt */
+    float wave_phase, wave_amp, wave_freq;   /* har baliqning o'z sinusoidasi */
+    float tail_phase;        /* dum qimirlashi (kadr almashuvi) */
+    float turn_timer;        /* > 0 — burilish davom etmoqda */
+    float grow_timer;        /* > 0 — o'lcham o'zgarish effekti */
+    fish_size_t size;        /* RSS bo'yicha joriy daraja */
+    fish_size_t prev_size;   /* o'sish effekti uchun eski daraja */
+    int   seen;              /* sinxronlashda: yangi snapshot'da bormi */
+} fish_t;
+
+/* Akvariumning suzish maydoni: fish_update chegaralar uchun ishlatadi */
+typedef struct {
+    int   width;             /* kenglik, katak */
+    float top;               /* baliq chiqa oladigan eng yuqori qator */
+    float bottom;            /* eng pastki qator (qum ustida) */
+} swim_area_t;
+
 fish_size_t fish_size_from_rss(unsigned long rss_kb);
+
+void  fish_init(fish_t *f, const proc_info_t *p, int family, int family_pid,
+                const swim_area_t *area, int entering);
+void  fish_set_info(fish_t *f, const proc_info_t *p);
+void  fish_start_dying(fish_t *f);
+void  fish_start_leaving(fish_t *f);
+void  fish_update(fish_t *f, float dt, const swim_area_t *area);
+int   fish_is_gone(const fish_t *f);
+int   fish_is_selectable(const fish_t *f);
+
+int   fish_width(const fish_t *f);
+int   fish_height(const fish_t *f);
+int   fish_sprite_row(const fish_t *f, int row, int unicode, wchar_t *out);
+float fish_fade(const fish_t *f);
 
 #endif /* FISH_H */

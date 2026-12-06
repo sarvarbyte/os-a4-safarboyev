@@ -1,6 +1,808 @@
 /*
  * render.c — akvariumni ekranga chizish (curses API).
- * Miltillamaslik uchun erase() ishlatilmaydi: wnoutrefresh + doupdate.
- * 1-bosqich: skelet. Chizish kodi 3-4-bosqichlarda yoziladi.
+ * Miltillamaslik: erase() ishlatilmaydi — har kadrda butun akvarium ustidan
+ * chiziladi, keyin main.c wnoutrefresh + doupdate qiladi va curses terminalga
+ * faqat o'zgargan kataklarni yuboradi. 256 rang asosiy, 8 rang — fallback.
  */
 #include "render.h"
+
+#include <curses.h>
+#include <locale.h>
+#include <math.h>
+#include <stdio.h>
+#include <string.h>
+
+/* ---------------------------- Palitra ----------------------------
+ * Mantiqiy rang nomlari; har biri 256 va 8 rangli terminal uchun alohida qiymatga ega. */
+enum {
+    C_WATER0, C_WATER1, C_WATER2, C_WATER3, C_WATER4, C_WATER5,
+    C_RAY0, C_RAY1, C_RAY2, C_RAY3, C_RAY4, C_RAY5,
+    C_WAVE1, C_WAVE2,
+    C_SAND_TOP_BG, C_SAND_DEEP_BG, C_SAND_LIGHT, C_SAND_DARK, C_SAND_DOT, C_ROCK, C_SHELL,
+    C_PLANT0, C_PLANT1, C_BUBBLE,
+    C_FAM0, C_FAM1, C_FAM2, C_FAM3, C_FAM4, C_FAM5,
+    C_DIM0, C_DIM1, C_DIM2, C_DIM3, C_DIM4, C_DIM5,
+    C_ICE, C_ICE_MARK, C_ZOMBIE, C_LABEL,
+    C_PANEL_BG, C_PANEL_FG, C_BORDER, C_TITLE, C_GOOD, C_BAD, C_WARN, C_BAR_EMPTY, C_MUTED,
+    C_INTRO0, C_INTRO1,
+    C_COUNT
+};
+
+/* xterm-256 palitrasi: suv och moviydan to'q ko'kka, baliqlar unga kontrast */
+static const short PALETTE_256[C_COUNT] = {
+    32, 31, 25, 24, 18, 17,            /* suv gradienti (yuqoridan pastga) */
+    38, 32, 31, 25, 24, 18,            /* nur: har qatlamdan bir pog'ona och */
+    195, 117,                          /* to'lqinlar */
+    137, 94, 180, 136, 223, 247, 217,  /* qum, tosh, chig'anoq */
+    34, 28, 153,                       /* o'tlar (2 tus), pufakcha */
+    226, 214, 213, 154, 203, 195,      /* oilalar: sariq, to'q sariq, pushti, yashil-sariq, qizil, oq-moviy */
+    178, 172, 170, 112, 167, 152,      /* orqa qatlam uchun xiraroq tuslar */
+    123, 231, 248, 252,                /* muz, muz belgisi, zombi, yorliq */
+    235, 252, 74, 220, 77, 203, 220, 240, 245,   /* panellar */
+    226, 214,                          /* intro */
+};
+
+/* 8 rangli terminal uchun soddalashtirilgan palitra */
+static const short PALETTE_8[C_COUNT] = {
+    COLOR_BLUE, COLOR_BLUE, COLOR_BLUE, COLOR_BLUE, COLOR_BLUE, COLOR_BLUE,
+    COLOR_BLUE, COLOR_BLUE, COLOR_BLUE, COLOR_BLUE, COLOR_BLUE, COLOR_BLUE,
+    COLOR_WHITE, COLOR_CYAN,
+    COLOR_YELLOW, COLOR_YELLOW, COLOR_WHITE, COLOR_BLACK, COLOR_WHITE, COLOR_WHITE, COLOR_MAGENTA,
+    COLOR_GREEN, COLOR_GREEN, COLOR_CYAN,
+    COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
+    COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
+    COLOR_CYAN, COLOR_WHITE, COLOR_WHITE, COLOR_WHITE,
+    COLOR_BLACK, COLOR_WHITE, COLOR_CYAN, COLOR_YELLOW, COLOR_GREEN, COLOR_RED, COLOR_YELLOW,
+    COLOR_WHITE, COLOR_WHITE,
+    COLOR_YELLOW, COLOR_YELLOW,
+};
+
+/* Rang juftlari keshi: pair_table[fg][bg] — curses juft raqami (0 = hali yo'q).
+ * Juftlar kerak bo'lganda yaratiladi, keyin jadvaldan bir zumda olinadi. */
+#define MAX_COLOR_INDEX 256
+static short pair_table[MAX_COLOR_INDEX][MAX_COLOR_INDEX];
+static int   next_pair = 1;
+
+static int use_unicode = 1;    /* UTF-8 sprite'lar yoki ASCII fallback */
+static int use_color   = 0;    /* terminal ranglarni qo'llaydimi */
+static int use_256     = 0;    /* 256 rangli rejim */
+
+/* Aniq "o'lchamdagi" ekran tuzilmasi */
+static int aq_top, aq_height, aq_width;
+
+/* ---------------------------- Asosiy yordamchilar ---------------------------- */
+
+/* Mantiqiy rang nomini terminal rang raqamiga aylantiradi */
+static short color_of(int id)
+{
+    return use_256 ? PALETTE_256[id] : PALETTE_8[id];
+}
+
+/* (fg, bg) uchun curses rang juftini qaytaradi; kerak bo'lsa yaratadi */
+static short get_pair(int fg_id, int bg_id)
+{
+    short fg = color_of(fg_id), bg = color_of(bg_id);
+
+    if (!use_color)
+        return 0;
+    if (pair_table[fg][bg] == 0) {
+        if (next_pair >= COLOR_PAIRS)
+            return 0;                 /* juftlar tugadi — standart rang */
+        init_pair((short)next_pair, fg, bg);
+        pair_table[fg][bg] = (short)next_pair++;
+    }
+    return pair_table[fg][bg];
+}
+
+/* Bitta katakni chizadi: belgi + rang + atribut */
+static void put_cell(int y, int x, wchar_t ch, int fg_id, int bg_id, attr_t attr)
+{
+    cchar_t cc;
+    wchar_t text[2] = { ch, L'\0' };
+
+    if (y < 0 || y >= LINES || x < 0 || x >= COLS)
+        return;
+    if (!use_color && fg_id >= C_FAM0 && fg_id <= C_DIM5)
+        attr |= A_BOLD;               /* rangsiz terminalda baliqlar qalin */
+    setcchar(&cc, text, attr, get_pair(fg_id, bg_id), NULL);
+    mvadd_wch(y, x, &cc);
+}
+
+/* ASCII matnni max_w katakdan oshirmay chizadi; qaytaradi: chizilgan kenglik */
+static int put_text(int y, int x, const char *s, int max_w, int fg_id, int bg_id, attr_t attr)
+{
+    int n = 0;
+
+    for (; s[n] != '\0' && n < max_w; n++) {
+        unsigned char c = (unsigned char)s[n];
+
+        put_cell(y, x + n, c < 128 ? (wchar_t)c : L'?', fg_id, bg_id, attr);
+    }
+    return n;
+}
+
+/* Unicode/ASCII juftligidan birini tanlaydi */
+static wchar_t glyph(wchar_t unicode, wchar_t ascii)
+{
+    return use_unicode ? unicode : ascii;
+}
+
+/* Curses ranglarini tayyorlaydi va Unicode mavjudligini aniqlaydi */
+void render_init(int force_ascii)
+{
+#ifdef PDCURSES
+    /* Windows: PDCurses WIDE=Y UTF8=Y bilan yig'ilgan — Unicode doim bor */
+    use_unicode = !force_ascii;
+#else
+    /* Linux: locale UTF-8 bo'lsagina Unicode sprite'lar */
+    const char *loc = setlocale(LC_CTYPE, NULL);
+
+    use_unicode = !force_ascii && loc != NULL &&
+                  (strstr(loc, "UTF-8") || strstr(loc, "utf8") || strstr(loc, "UTF8") ||
+                   strstr(loc, "utf-8"));
+#endif
+    use_color = has_colors();
+    if (use_color) {
+        start_color();
+        use_256 = (COLORS >= 256);
+    }
+    memset(pair_table, 0, sizeof(pair_table));
+    next_pair = 1;
+}
+
+/* Unicode rejimi yoqilganmi */
+int render_unicode(void)
+{
+    return use_unicode;
+}
+
+/* Ekran tuzilmasini hisoblaydi; terminal yetarli kattami */
+int render_screen_ok(void)
+{
+    aq_top    = STATUS_HEIGHT;
+    aq_height = LINES - STATUS_HEIGHT - LOG_HEIGHT;
+    aq_width  = COLS;
+    return COLS >= MIN_COLS && LINES >= MIN_ROWS;
+}
+
+/* Akvarium maydoni o'lchami (status va jurnal panellari orasida) */
+void render_aquarium_size(int *width, int *height)
+{
+    render_screen_ok();
+    *width  = aq_width;
+    *height = aq_height;
+}
+
+/* ---------------------------- Suv ---------------------------- */
+
+/* Suv qatori uchun gradient qatlami (0 — eng och, WATER_LAYERS-1 — eng to'q) */
+static int water_layer(const aquarium_t *aq, int row)
+{
+    int water_rows = aq->height - SAND_ROWS;
+    int layer = row * WATER_LAYERS / (water_rows > 0 ? water_rows : 1);
+
+    return layer >= WATER_LAYERS ? WATER_LAYERS - 1 : layer;
+}
+
+/* Katak yorug'lik nuri ichidami. Nurlar suv yuzasidan pastga qiya tushadi (╱)
+ * va sekin siljiydi; chuqurlashgan sari yo'qoladi. */
+static int in_light_ray(const aquarium_t *aq, int row, int x)
+{
+    int fade_row = (aq->height - SAND_ROWS) * 3 / 4;
+
+    if (row >= fade_row)
+        return 0;
+    for (int i = 0; i < RAY_COUNT; i++) {
+        float top_x = aq->width * (0.18f + 0.32f * i) +
+                      sinf((float)aq->time * 0.07f + i * 1.7f) * aq->width * 0.06f;
+        float left  = top_x - row * 0.7f;
+        int   width = (i % 2 == 0) ? 4 : 3;
+
+        /* Pastki qismida nur ingichkalashadi */
+        if (row > fade_row * 2 / 3)
+            width -= 1;
+        if (x >= left && x < left + width)
+            return 1;
+    }
+    return 0;
+}
+
+/* (row, x) katakdagi suv fon rangi: gradient + nur */
+static int water_bg(const aquarium_t *aq, int row, int x)
+{
+    int layer = water_layer(aq, row);
+
+    if (use_256 && in_light_ray(aq, row, x))
+        return C_RAY0 + layer;
+    return C_WATER0 + layer;
+}
+
+/* Suv yuzasidagi to'lqin belgisi (vaqtga qarab siljiydi) */
+static void draw_wave_cell(const aquarium_t *aq, int x)
+{
+    float t = (float)aq->time;
+    float v = sinf(x * 0.35f + t * 1.8f) + 0.5f * sinf(x * 0.13f - t * 1.1f);
+    int   bg = water_bg(aq, 0, x);
+
+    if (v > 0.8f)
+        put_cell(aq_top, x, glyph(L'≈', '~'), C_WAVE1, bg, A_BOLD);
+    else if (v > -0.3f)
+        put_cell(aq_top, x, L'~', C_WAVE2, bg, 0);
+    else
+        put_cell(aq_top, x, glyph(L'˜', '-'), C_WAVE2, bg, 0);
+}
+
+/* Butun suvni chizadi: yuzadagi to'lqinlar, gradient va nurlar */
+static void draw_water(const aquarium_t *aq)
+{
+    int water_rows = aq->height - SAND_ROWS;
+
+    for (int x = 0; x < aq->width; x++)
+        draw_wave_cell(aq, x);
+    for (int row = 1; row < water_rows; row++) {
+        for (int x = 0; x < aq->width; x++) {
+            /* 8 rangli terminalda nur fon bilan emas, siyrak '/' belgilar bilan */
+            if (!use_256 && row % 2 == 0 && in_light_ray(aq, row, x))
+                put_cell(aq_top + row, x, glyph(L'╱', '/'), C_WAVE2, C_WATER0, A_DIM);
+            else
+                put_cell(aq_top + row, x, L' ', C_WATER0, water_bg(aq, row, x), 0);
+        }
+    }
+}
+
+/* ---------------------------- Qum va o'tlar ---------------------------- */
+
+/* Qumni chizadi (generatsiya qilingan teksturadan) */
+static void draw_sand(const aquarium_t *aq)
+{
+    if (aq->sand == NULL)
+        return;
+    for (int r = 0; r < SAND_ROWS; r++) {
+        int y  = aq_top + aq->height - SAND_ROWS + r;
+        int bg = (r == 0) ? C_SAND_TOP_BG : C_SAND_DEEP_BG;
+
+        for (int x = 0; x < aq->width; x++) {
+            switch (aq->sand[r * aq->width + x]) {
+            case SAND_LIGHT: put_cell(y, x, glyph(L'░', '.'), C_SAND_LIGHT, bg, 0); break;
+            case SAND_DARK:  put_cell(y, x, glyph(L'▒', ':'), C_SAND_DARK, bg, 0); break;
+            case SAND_DOT:   put_cell(y, x, L'.', C_SAND_DOT, bg, 0); break;
+            case SAND_COLON: put_cell(y, x, L':', C_SAND_DOT, bg, 0); break;
+            case SAND_ROCK:  put_cell(y, x, glyph(L'◆', 'o'), C_ROCK, bg, A_BOLD); break;
+            default:         put_cell(y, x, L'@', C_SHELL, bg, 0); break;
+            }
+        }
+    }
+}
+
+/* Suv o'tlari: har bo'g'in sinusoidal tebranadi, har o'tning o'z fazasi */
+static void draw_plants(const aquarium_t *aq)
+{
+    int base = aq->height - SAND_ROWS - 1;    /* qumning ustidagi qator */
+
+    for (int i = 0; i < aq->plant_count; i++) {
+        const plant_t *p = &aq->plants[i];
+
+        for (int k = 0; k < p->height; k++) {
+            float s = sinf((float)aq->time * 1.3f + p->phase + k * 0.7f);
+            int   x = p->x + (int)lroundf(s * 0.8f * (k + 1) / p->height);
+            int   row = base - k;
+            int   color = ((k + p->tone) % 2 == 0) ? C_PLANT0 : C_PLANT1;
+
+            /* Bo'g'in qaysi tomonga egilgan bo'lsa, shu belgi: ( yoki ) */
+            if (x >= 0 && x < aq->width)
+                put_cell(aq_top + row, x, s > 0 ? L')' : L'(', color,
+                         water_bg(aq, row, x), A_BOLD);
+        }
+    }
+}
+
+/* Pufakchalar: ko'tarilgan sari kattalashadi (. -> o -> O), yuzada yoriladi */
+static void draw_bubbles(const aquarium_t *aq)
+{
+    float water_bottom = (float)(aq->height - SAND_ROWS - 1);
+
+    for (int i = 0; i < aq->bubble_count; i++) {
+        const bubble_t *b = &aq->bubbles[i];
+        int     x = (int)lroundf(b->x + sinf(b->phase) * 0.6f);
+        int     row = (int)lroundf(b->y);
+        float   height = 1.0f - b->y / water_bottom;   /* 0 — tubda, 1 — yuzada */
+        wchar_t ch;
+
+        if (b->pop_timer >= 0.0f)
+            ch = L'*';                                  /* yorilish */
+        else if (height < 0.35f)
+            ch = L'.';
+        else if (height < 0.7f)
+            ch = L'o';
+        else
+            ch = L'O';
+        if (x >= 0 && x < aq->width && row >= 0)
+            put_cell(aq_top + row, x, ch, C_BUBBLE, water_bg(aq, row, x),
+                     b->pop_timer >= 0.0f ? A_DIM : 0);
+    }
+}
+
+/* ---------------------------- Baliqlar ---------------------------- */
+
+/* Baliq rangi: holatga (muz, zombi) yoki oilaga va qatlamga qarab */
+static int fish_color(const fish_t *f)
+{
+    if (f->info.state == PS_ZOMBIE)
+        return C_ZOMBIE;
+    if (f->info.state == PS_STOPPED)
+        return C_ICE;
+    return (f->layer == 0 ? C_DIM0 : C_FAM0) + f->family;
+}
+
+/* Baliq atributlari: tanlangan — teskari, orqa qatlam va yo'qolayotgan — xira */
+static attr_t fish_attr(const fish_t *f, int selected)
+{
+    attr_t attr = 0;
+
+    if (selected)
+        attr |= A_REVERSE;
+    if (fish_fade(f) > 0.0f || (f->layer == 0 && !use_256))
+        attr |= A_DIM;
+    if (f->layer == 1 && !use_256)
+        attr |= A_BOLD;
+    return attr;
+}
+
+/* Bitta baliqni chizadi (sprite'ning bo'sh joylari shaffof) */
+static void draw_fish(const aquarium_t *aq, const fish_t *f, int selected)
+{
+    wchar_t row_buf[SPRITE_MAX_W + 1];
+    int     x0 = (int)lroundf(f->x), y0 = (int)lroundf(f->y);
+    int     color = fish_color(f);
+    attr_t  attr = fish_attr(f, selected);
+    float   fade = fish_fade(f);
+
+    for (int r = 0; r < fish_height(f); r++) {
+        int w = fish_sprite_row(f, r, use_unicode, row_buf);
+        int row = y0 + r;
+
+        if (row < 0 || row >= aq->height - SAND_ROWS)
+            continue;
+        for (int c = 0; c < w; c++) {
+            int x = x0 + c;
+
+            if (row_buf[c] == L' ' || x < 0 || x >= aq->width)
+                continue;
+            /* Yo'qolishning ikkinchi yarmida baliq "eriydi": kataklar asta yo'qoladi */
+            if (fade > 0.5f && ((c * 7 + r * 3) % 10) / 10.0f < (fade - 0.5f) * 2.0f)
+                continue;
+            put_cell(aq_top + row, x, row_buf[c], color, water_bg(aq, row, x), attr);
+        }
+    }
+    /* Muzlagan baliq yonida muz belgisi */
+    if (f->info.state == PS_STOPPED && y0 >= 0) {
+        int mx = f->dir > 0 ? x0 + fish_width(f) : x0 - 1;
+
+        if (mx >= 0 && mx < aq->width)
+            put_cell(aq_top + y0, mx, L'*', C_ICE_MARK, water_bg(aq, y0, mx), A_BOLD);
+    }
+}
+
+/* Baliqlarni chizish tartibi: orqa qatlam -> oldingi qatlam -> tanlangan eng ustida */
+static void draw_all_fish(const aquarium_t *aq)
+{
+    const fish_t *selected = NULL;
+
+    for (int layer = 0; layer <= 1; layer++) {
+        for (int i = 0; i < aq->fish_count; i++) {
+            const fish_t *f = &aq->fish[i];
+
+            if (f->info.pid == aq->selected_pid && fish_is_selectable(f)) {
+                selected = f;
+                continue;
+            }
+            if (f->layer == layer)
+                draw_fish(aq, f, 0);
+        }
+    }
+    if (selected != NULL)
+        draw_fish(aq, selected, 1);
+}
+
+/* ---------------------------- Yorliqlar ---------------------------- */
+
+/* Yorliq joyi bo'shmi (busy — band kataklar xaritasi) */
+static int label_fits(const aquarium_t *aq, const char *busy, int row, int x, int len)
+{
+    for (int i = x - 1; i <= x + len; i++)          /* yonida bitta bo'sh joy qolsin */
+        if (i >= 0 && i < aq->width && busy[row * aq->width + i])
+            return 0;
+    return 1;
+}
+
+/* Bitta baliq yorlig'ini sig'sa chizadi; qaytaradi: 1 — chizildi */
+static int draw_label(const aquarium_t *aq, char *busy, const fish_t *f, int selected)
+{
+    char text[LABEL_LEN + 16];
+    int  len, x, row;
+
+    if (selected)
+        snprintf(text, sizeof(text), "%.*s %d", LABEL_LEN, f->info.name, f->info.pid);
+    else
+        snprintf(text, sizeof(text), "%.*s", LABEL_LEN, f->info.name);
+    len = (int)strlen(text);
+    x = (int)lroundf(f->x) + fish_width(f) / 2 - len / 2;
+    if (x < 0) x = 0;
+    if (x + len > aq->width) x = aq->width - len;
+    row = (int)lroundf(f->y) - 1;                    /* baliq ustida */
+    if (row < 1)
+        row = (int)lroundf(f->y) + fish_height(f);   /* joy yo'q — ostida */
+    if (row < 1 || row >= aq->height - SAND_ROWS)
+        return 0;
+    if (!selected && !label_fits(aq, busy, row, x, len))
+        return 0;
+
+    for (int i = 0; i < len; i++) {
+        busy[row * aq->width + x + i] = 1;
+        put_cell(aq_top + row, x + i, (wchar_t)(unsigned char)text[i],
+                 selected ? C_TITLE : C_LABEL, water_bg(aq, row, x + i),
+                 selected ? A_BOLD : (f->layer == 0 ? A_DIM : 0));
+    }
+    return 1;
+}
+
+/* Hamma baliq sprite'lari egallagan kataklarni "band" deb belgilaydi —
+ * yorliq hech qachon boshqa baliqning ustiga yozilmasin */
+static void mark_fish_cells(const aquarium_t *aq, char *busy)
+{
+    wchar_t row_buf[SPRITE_MAX_W + 1];
+
+    for (int i = 0; i < aq->fish_count; i++) {
+        const fish_t *f = &aq->fish[i];
+        int x0 = (int)lroundf(f->x), y0 = (int)lroundf(f->y);
+
+        for (int r = 0; r < fish_height(f); r++) {
+            int w = fish_sprite_row(f, r, use_unicode, row_buf);
+
+            for (int c = 0; c < w; c++)
+                if (row_buf[c] != L' ' && y0 + r >= 0 && y0 + r < aq->height &&
+                    x0 + c >= 0 && x0 + c < aq->width)
+                    busy[(y0 + r) * aq->width + x0 + c] = 1;
+        }
+    }
+}
+
+/* Yorliqlar: boshqa yorliq yoki baliqqa tegsa — kichikroq baliqniki yashiriladi.
+ * Shuning uchun avval tanlangan, keyin kattadan kichikka qarab joylashtiriladi. */
+static void draw_labels(const aquarium_t *aq)
+{
+    static char busy_buf[512 * 256];
+    int         cells = aq->width * aq->height;
+    int         done[MAX_FISH_LIMIT * 2] = { 0 };
+    const fish_t *sel = NULL;
+
+    if (cells > (int)sizeof(busy_buf) || aq->fish_count > MAX_FISH_LIMIT * 2)
+        return;
+    memset(busy_buf, 0, (size_t)cells);
+    mark_fish_cells(aq, busy_buf);
+    for (int i = 0; i < aq->fish_count; i++)
+        if (aq->fish[i].info.pid == aq->selected_pid && fish_is_selectable(&aq->fish[i]))
+            sel = &aq->fish[i];
+    if (sel != NULL)
+        draw_label(aq, busy_buf, sel, 1);
+
+    for (int n = 0; n < aq->fish_count; n++) {
+        int best = -1;
+
+        for (int i = 0; i < aq->fish_count; i++)   /* hali chizilmaganlar ichida eng kattasi */
+            if (!done[i] && fish_is_selectable(&aq->fish[i]) && &aq->fish[i] != sel &&
+                (best < 0 || aq->fish[i].info.rss_kb > aq->fish[best].info.rss_kb))
+                best = i;
+        if (best < 0)
+            break;
+        done[best] = 1;
+        draw_label(aq, busy_buf, &aq->fish[best], 0);
+    }
+}
+
+/* ---------------------------- Panellar ---------------------------- */
+
+/* Ramka (box drawing) chizadi va ichini panel foni bilan to'ldiradi */
+static void draw_box(int y, int x, int h, int w, const char *title)
+{
+    for (int r = 0; r < h; r++) {
+        for (int c = 0; c < w; c++) {
+            wchar_t ch = L' ';
+            int     fg = C_PANEL_FG;
+
+            if (r == 0 || r == h - 1 || c == 0 || c == w - 1) {
+                fg = C_BORDER;
+                if ((r == 0 || r == h - 1) && (c == 0 || c == w - 1))
+                    ch = use_unicode ? (r == 0 ? (c == 0 ? L'┌' : L'┐') : (c == 0 ? L'└' : L'┘')) : L'+';
+                else if (r == 0 || r == h - 1)
+                    ch = glyph(L'─', '-');
+                else
+                    ch = glyph(L'│', '|');
+            }
+            put_cell(y + r, x + c, ch, fg, C_PANEL_BG, 0);
+        }
+    }
+    if (title != NULL) {
+        int n = put_text(y, x + 2, " ", 1, C_TITLE, C_PANEL_BG, A_BOLD);
+
+        n += put_text(y, x + 2 + n, title, w - 6, C_TITLE, C_PANEL_BG, A_BOLD);
+        put_text(y, x + 2 + n, " ", 1, C_TITLE, C_PANEL_BG, A_BOLD);
+    }
+}
+
+/* Status qatori (TZ 4.3): umumiy ko'rsatkichlar ramka ichida */
+static void draw_status(const aquarium_t *aq, const view_t *view)
+{
+    char   text[256];
+    double used_gb  = (aq->mem_total_kb - aq->mem_avail_kb) / (1024.0 * 1024.0);
+    double total_gb = aq->mem_total_kb / (1024.0 * 1024.0);
+    int    n;
+
+    draw_box(0, 0, STATUS_HEIGHT, COLS, "AKVARIUM");
+    snprintf(text, sizeof(text),
+             "jarayonlar: %d | ko'rsatilmoqda: %d | CPU: %.0f%% | RAM: %.1f/%.1f GB | "
+             "saralash: %s | [h] yordam",
+             aq->total_count, aq->visible_count, aq->cpu_total, used_gb, total_gb,
+             aq->cfg->sort_mode == SORT_BY_CPU ? "CPU" : "RSS");
+    n = put_text(1, 2, text, COLS - 4, C_PANEL_FG, C_PANEL_BG, 0);
+
+    /* O'ng tomonda holat belgilari: pauza, filtr, tezlik */
+    text[0] = '\0';
+    if (aq->cfg->filter[0] != '\0')
+        snprintf(text + strlen(text), sizeof(text) - strlen(text), " filtr:%s", aq->cfg->filter);
+    if (aq->cfg->only_mine)
+        snprintf(text + strlen(text), sizeof(text) - strlen(text), " [meniki]");
+    if (view->speed_factor != 1.0f)
+        snprintf(text + strlen(text), sizeof(text) - strlen(text), " x%.2g", view->speed_factor);
+    if (view->paused)
+        snprintf(text + strlen(text), sizeof(text) - strlen(text), " PAUZA");
+    if (text[0] != '\0' && 2 + n + (int)strlen(text) < COLS - 2)
+        put_text(1, COLS - 2 - (int)strlen(text), text, (int)strlen(text), C_WARN, C_PANEL_BG, A_BOLD);
+}
+
+/* Jurnal (pastki panel): oxirgi LOG_LINES hodisa, turi rangli belgi bilan */
+static void draw_log(const aquarium_t *aq)
+{
+    int top = LINES - LOG_HEIGHT;
+
+    draw_box(top, 0, LOG_HEIGHT, COLS, "Hodisalar");
+    for (int k = 0; k < LOG_LINES; k++) {
+        const event_t *ev = eventlog_get(&aq->log, LOG_LINES - 1 - k);   /* eng yangisi pastda */
+        wchar_t        icon;
+        int            color;
+
+        if (ev == NULL)
+            continue;
+        switch (ev->type) {
+        case EV_NEW:    icon = L'+';                color = C_GOOD; break;
+        case EV_EXIT:   icon = glyph(L'−', '-');    color = C_BAD;  break;
+        case EV_SIGNAL: icon = glyph(L'↯', '~');    color = C_WARN; break;
+        default:        icon = L'!';                color = C_BAD;  break;
+        }
+        put_cell(top + 1 + k, 2, icon, color, C_PANEL_BG, A_BOLD);
+        put_text(top + 1 + k, 4, ev->text, COLS - 6, C_PANEL_FG, C_PANEL_BG, 0);
+    }
+}
+
+/* Progress-bar: ████░░░░ ko'rinishida, fraction 0..1 */
+static void draw_bar(int y, int x, int width, double fraction, int color)
+{
+    int filled = (int)lround(fraction * width);
+
+    if (filled > width) filled = width;
+    if (fraction > 0.0 && filled == 0) filled = 1;   /* nol bo'lmasa, kamida bitta katak */
+    for (int i = 0; i < width; i++) {
+        if (i < filled)
+            put_cell(y, x + i, glyph(L'█', '#'), color, C_PANEL_BG, 0);
+        else
+            put_cell(y, x + i, glyph(L'░', '.'), C_BAR_EMPTY, C_PANEL_BG, 0);
+    }
+}
+
+/* Xotirani odam o'qiy oladigan formatga keltiradi: 350 MB, 1.2 GB */
+static void format_kb(char *out, size_t size, unsigned long kb)
+{
+    if (kb >= 1024UL * 1024UL)
+        snprintf(out, size, "%.1f GB", kb / (1024.0 * 1024.0));
+    else if (kb >= 1024UL)
+        snprintf(out, size, "%lu MB", kb / 1024UL);
+    else
+        snprintf(out, size, "%lu KB", kb);
+}
+
+/* Holatning o'zbekcha nomi */
+static const char *state_name(proc_state_t s)
+{
+    switch (s) {
+    case PS_RUNNING:  return "ishlayapti";
+    case PS_SLEEPING: return "uxlayapti";
+    case PS_STOPPED:  return "to'xtatilgan";
+    case PS_ZOMBIE:   return "zombi";
+    default:          return "noma'lum";
+    }
+}
+
+/* Ma'lumot panelidagi bitta "kalit: qiymat" qatori */
+static void info_line(int y, int x, const char *key, const char *value, int value_color)
+{
+    put_text(y, x, key, 13, C_MUTED, C_PANEL_BG, 0);
+    put_text(y, x + 13, value, INFO_WIDTH - 17, value_color, C_PANEL_BG, A_BOLD);
+}
+
+/* O'ngdagi ma'lumot paneli: tanlangan jarayon haqida hamma narsa */
+static void draw_info(const aquarium_t *aq)
+{
+    const fish_t      *f = NULL;
+    const proc_info_t *head;
+    char               buf[96], mem[32];
+    int                x = COLS - INFO_WIDTH, y = aq_top, ix = x + 2;
+    double             ram_frac;
+
+    for (int i = 0; i < aq->fish_count; i++)
+        if (aq->fish[i].info.pid == aq->selected_pid && fish_is_selectable(&aq->fish[i]))
+            f = &aq->fish[i];
+    draw_box(y, x, INFO_HEIGHT, INFO_WIDTH, f ? f->info.name : "Ma'lumot");
+    if (f == NULL) {
+        put_text(y + 2, ix, "Baliq tanlanmagan.", INFO_WIDTH - 4, C_PANEL_FG, C_PANEL_BG, 0);
+        put_text(y + 3, ix, "<- -> yoki Tab bilan tanlang", INFO_WIDTH - 4, C_MUTED, C_PANEL_BG, 0);
+        return;
+    }
+    snprintf(buf, sizeof(buf), "%d", f->info.pid);                 info_line(y + 1, ix, "PID:", buf, C_PANEL_FG);
+    snprintf(buf, sizeof(buf), "%d", f->info.ppid);                info_line(y + 2, ix, "PPID:", buf, C_PANEL_FG);
+    head = aquarium_find_proc(aq, f->family_pid);
+    snprintf(buf, sizeof(buf), "%d (%s)", f->family_pid, head ? head->name : "?");
+    info_line(y + 3, ix, "Oila boshi:", buf, C_FAM0 + f->family);
+    info_line(y + 4, ix, "Holat:", state_name(f->info.state),
+              f->info.state == PS_STOPPED ? C_ICE : f->info.state == PS_ZOMBIE ? C_ZOMBIE : C_GOOD);
+
+    ram_frac = aq->mem_total_kb ? (double)f->info.rss_kb / aq->mem_total_kb : 0.0;
+    format_kb(mem, sizeof(mem), f->info.rss_kb);
+    put_text(y + 6, ix, "RAM", 4, C_MUTED, C_PANEL_BG, 0);
+    draw_bar(y + 6, ix + 5, 14, ram_frac, C_GOOD);
+    snprintf(buf, sizeof(buf), "%s", mem);
+    put_text(y + 6, ix + 20, buf, INFO_WIDTH - 24, C_PANEL_FG, C_PANEL_BG, A_BOLD);
+    put_text(y + 7, ix, "CPU", 4, C_MUTED, C_PANEL_BG, 0);
+    draw_bar(y + 7, ix + 5, 14, f->info.cpu_percent / 100.0, C_WARN);
+    snprintf(buf, sizeof(buf), "%.1f%%", f->info.cpu_percent);
+    put_text(y + 7, ix + 20, buf, INFO_WIDTH - 24, C_PANEL_FG, C_PANEL_BG, A_BOLD);
+
+    snprintf(buf, sizeof(buf), "%d", f->info.threads);            info_line(y + 9, ix, "Thread'lar:", buf, C_PANEL_FG);
+    info_line(y + 10, ix, "Egasi:", f->info.is_mine ? "siz (joriy foydalanuvchi)" : "boshqa / tizim",
+              f->info.is_mine ? C_GOOD : C_WARN);
+    info_line(y + 11, ix, "Qatlam:", f->layer ? "oldingi" : "orqa", C_PANEL_FG);
+    put_text(y + INFO_HEIGHT - 2, ix, "[k] tugatish [s] muzlatish [c] davom", INFO_WIDTH - 4,
+             C_MUTED, C_PANEL_BG, 0);
+}
+
+/* Yordam oynasi: tugmalar jadvali, markazda */
+static void draw_help(void)
+{
+    static const char *keys[][2] = {
+        { "<- -> / Tab", "baliq tanlash" },        { "sichqoncha", "baliqni bosib tanlash" },
+        { "Enter", "ma'lumot paneli" },            { "k", "jarayonni tugatish" },
+        { "s / c", "muzlatish / davom ettirish" }, { "u", "faqat meniki / hammasi" },
+        { "K", "kernel jarayonlari" },             { "o", "saralash: RSS <-> CPU" },
+        { "/", "nom bo'yicha filtr" },             { "+ / -", "animatsiya tezligi" },
+        { "p", "pauza" },                          { "h", "shu yordam" },
+        { "q", "chiqish" },
+    };
+    int rows = (int)(sizeof(keys) / sizeof(keys[0]));
+    int h = rows + 4, w = 50;
+    int y = (LINES - h) / 2, x = (COLS - w) / 2;
+
+    draw_box(y, x, h, w, "Yordam");
+    for (int i = 0; i < rows; i++) {
+        put_text(y + 2 + i, x + 3, keys[i][0], 14, C_TITLE, C_PANEL_BG, A_BOLD);
+        put_text(y + 2 + i, x + 19, keys[i][1], w - 22, C_PANEL_FG, C_PANEL_BG, 0);
+    }
+}
+
+/* Pastdagi so'rov oynasi (tasdiqlash yoki filtr kiritish) */
+static void draw_prompt(const char *prompt)
+{
+    int w = (int)strlen(prompt) + 6;
+    int y = LINES - LOG_HEIGHT - 4, x;
+
+    if (w > COLS - 4)
+        w = COLS - 4;
+    x = (COLS - w) / 2;
+    draw_box(y, x, 3, w, NULL);
+    put_text(y + 1, x + 3, prompt, w - 6, C_WARN, C_PANEL_BG, A_BOLD);
+}
+
+/* "Terminal juda kichik" ekrani */
+static void draw_too_small(void)
+{
+    const char *msg = "Terminalni kattalashtiring (kamida 80x24)";
+    int         len = (int)strlen(msg);
+
+    for (int y = 0; y < LINES; y++)
+        for (int x = 0; x < COLS; x++)
+            put_cell(y, x, L' ', C_PANEL_FG, C_PANEL_BG, 0);
+    put_text(LINES / 2, (COLS - len) / 2 > 0 ? (COLS - len) / 2 : 0, msg, COLS, C_WARN, C_PANEL_BG, A_BOLD);
+}
+
+/* ---------------------------- Kadr ---------------------------- */
+
+/* Butun kadrni chizadi (wnoutrefresh/doupdate'ni main.c qiladi) */
+void render_frame(const aquarium_t *aq, const view_t *view)
+{
+    if (!render_screen_ok()) {
+        draw_too_small();
+        return;
+    }
+    draw_water(aq);
+    draw_sand(aq);
+    draw_plants(aq);
+    draw_bubbles(aq);
+    draw_all_fish(aq);
+    draw_labels(aq);
+    draw_status(aq, view);
+    draw_log(aq);
+    if (view->show_info)
+        draw_info(aq);
+    if (view->show_help)
+        draw_help();
+    if (view->prompt != NULL)
+        draw_prompt(view->prompt);
+}
+
+/* ---------------------------- Intro ---------------------------- */
+
+/* "AKVARIUM" harflari, har biri 5 qator ('#' — to'liq katak).
+ * Har ustun bitta harf: A, K, V, A, R, I, U, M (C qo'shni satrlarni o'zi birlashtiradi). */
+static const char *INTRO_ART[5] = {
+    " ### " " " "#   #" " " "#   #" " " " ### " " " "#### " " " "###" " " "#   #" " " "#   #",
+    "#   #" " " "#  # " " " "#   #" " " "#   #" " " "#   #" " " " # " " " "#   #" " " "## ##",
+    "#####" " " "###  " " " "#   #" " " "#####" " " "#### " " " " # " " " "#   #" " " "# # #",
+    "#   #" " " "#  # " " " " # # " " " "#   #" " " "#  # " " " " # " " " "#   #" " " "#   #",
+    "#   #" " " "#   #" " " "  #  " " " "#   #" " " "#   #" " " "###" " " " ### " " " "#   #",
+};
+
+/* Intro: "AKVARIUM" yozuvi suv ichidan ko'tarilib chiqadi (progress 0..1) */
+void render_intro(const aquarium_t *aq, float progress)
+{
+    int   art_w = (int)strlen(INTRO_ART[1]);
+    int   x0 = (aq->width - art_w) / 2;
+    float rise = progress < 0.7f ? progress / 0.7f : 1.0f;            /* ko'tarilish */
+    float ease = 1.0f - (1.0f - rise) * (1.0f - rise);                /* oxirida sekinlashadi */
+    int   target = aq->height / 2 - 4;
+    int   y0 = (int)lroundf((float)(aq->height - SAND_ROWS) + (target - (aq->height - SAND_ROWS)) * ease);
+
+    draw_water(aq);
+    draw_sand(aq);
+    draw_plants(aq);
+    draw_bubbles(aq);
+    for (int r = 0; r < 5; r++) {
+        int row = y0 + r;
+
+        if (row < 1 || row >= aq->height - SAND_ROWS)
+            continue;
+        for (int c = 0; INTRO_ART[r][c] != '\0'; c++)
+            if (INTRO_ART[r][c] == '#' && x0 + c >= 0 && x0 + c < aq->width)
+                put_cell(aq_top + row, x0 + c, glyph(L'█', '#'), r < 2 ? C_INTRO0 : C_INTRO1,
+                         water_bg(aq, row, x0 + c), A_BOLD);
+    }
+}
+
+/* ---------------------------- Sichqoncha ---------------------------- */
+
+/* Ekran koordinatasidagi baliq PID'i (yo'q bo'lsa 0); oldingi qatlam ustun */
+int render_fish_at(const aquarium_t *aq, int screen_y, int screen_x)
+{
+    int row = screen_y - aq_top;
+    int found = 0;
+
+    for (int layer = 0; layer <= 1; layer++) {
+        for (int i = 0; i < aq->fish_count; i++) {
+            const fish_t *f = &aq->fish[i];
+            int x0 = (int)lroundf(f->x), y0 = (int)lroundf(f->y);
+
+            if (f->layer == layer && fish_is_selectable(f) &&
+                row >= y0 && row < y0 + fish_height(f) &&
+                screen_x >= x0 && screen_x < x0 + fish_width(f))
+                found = f->info.pid;
+        }
+    }
+    return found;
+}

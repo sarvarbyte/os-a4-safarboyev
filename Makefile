@@ -10,7 +10,7 @@ CFLAGS  = -std=c11 -Wall -Wextra -O2 -pthread -MMD -MP
 LDFLAGS = -pthread
 
 # Ikkala platforma uchun umumiy fayllar
-COMMON_SRC = src/main.c src/aquarium.c src/fish.c src/render.c src/ui.c src/eventlog.c
+COMMON_SRC = src/main.c src/aquarium.c src/fish.c src/render.c src/ui.c src/eventlog.c src/snapshot.c
 
 ifeq ($(OS),Windows_NT)
     # ---- Windows ----
@@ -33,7 +33,7 @@ else
     TOOLS      = tools/baliq_tugish tools/zombi
 endif
 
-LDLIBS = $(CURSES_LIB) $(PROC_LIBS)
+LDLIBS = $(CURSES_LIB) $(PROC_LIBS) -lm
 
 TARGET = akvarium$(EXE)
 SRC    = $(COMMON_SRC) $(PROC_SRC)

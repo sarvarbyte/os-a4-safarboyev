@@ -3,19 +3,24 @@
  * platforma qatlamini ishga tushiradi va kerakli rejimni (--list yoki akvarium)
  * boshlaydi.
  */
+#include <curses.h>
+#include <locale.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <time.h>
 
 #include "aquarium.h"
 #include "config.h"
 #include "eventlog.h"
 #include "proc.h"
+#include "render.h"
+#include "snapshot.h"
 
 /* Qisqa yordam matnini chiqaradi */
 static void print_usage(const char *prog)
 {
-    printf("Foydalanish: %s [-i SONIYA] [-n MAX_BALIQ] [-u] [--list] [--no-intro] [--help]\n", prog);
+    printf("Foydalanish: %s [-i SONIYA] [-n MAX_BALIQ] [-u] [--list] [--no-intro] [--ascii] [--help]\n", prog);
     printf("  -i %.1f      yangilanish oralig'i (%.1f..%.1f)\n",
            DEFAULT_INTERVAL, INTERVAL_MIN, INTERVAL_MAX);
     printf("  -n %d       ekrandagi baliqlar chegarasi (1..%d)\n",
@@ -23,17 +28,16 @@ static void print_usage(const char *prog)
     printf("  -u          faqat o'z jarayonlarim\n");
     printf("  --list      akvariumsiz: jarayonlarni jadval qilib chiqaradi (ps ga o'xshash)\n");
     printf("  --no-intro  boshlang'ich introni o'tkazib yuborish\n");
+    printf("  --ascii     Unicode o'rniga oddiy ASCII belgilar\n");
     printf("  --help      shu yordam\n");
 }
 
 /* Sozlamalarni standart qiymatlar bilan to'ldiradi */
 static void config_set_defaults(config_t *cfg)
 {
+    memset(cfg, 0, sizeof(*cfg));
     cfg->interval  = DEFAULT_INTERVAL;
     cfg->max_fish  = DEFAULT_MAX_FISH;
-    cfg->only_mine = 0;
-    cfg->list_mode = 0;
-    cfg->no_intro  = 0;
     cfg->sort_mode = SORT_BY_RSS;
 }
 
@@ -74,6 +78,8 @@ static int parse_args(int argc, char **argv, config_t *cfg)
             cfg->list_mode = 1;
         } else if (strcmp(arg, "--no-intro") == 0) {
             cfg->no_intro = 1;
+        } else if (strcmp(arg, "--ascii") == 0) {
+            cfg->force_ascii = 1;
         } else if (strcmp(arg, "-u") == 0) {
             cfg->only_mine = 1;
         } else if (strcmp(arg, "-i") == 0 && i + 1 < argc) {
@@ -166,22 +172,66 @@ static int run_list_mode(const config_t *cfg)
     return 0;
 }
 
-/* Akvarium rejimi (3-bosqichdan boshlab haqiqiy animatsiya) */
-static int run_aquarium_mode(const config_t *cfg)
+/* Curses'ni ishga tushiradi: kursor yashirin, tugmalar darhol keladi */
+static void curses_start(void)
 {
-    eventlog_t log;
+    initscr();
+    cbreak();               /* Enter kutmasdan har bir tugma */
+    noecho();               /* bosilgan tugma ekranga chiqmasin */
+    keypad(stdscr, TRUE);   /* strelkalar KEY_LEFT kabi keladi */
+    curs_set(0);            /* kursor yashiriladi (TZ 4.4) */
+}
 
-    eventlog_init(&log);
-    eventlog_add(&log, EV_NEW, "akvarium ishga tushdi (PID %d)", proc_self_pid());
+/* Terminal o'lchami o'zgardi: curses va akvariumni yangi o'lchamga moslaydi */
+static void handle_resize(aquarium_t *aq)
+{
+    int w, h;
 
-    printf("AKVARIUM — %s\n", aquarium_stage());
-    printf("  interval   : %.1f s\n", cfg->interval);
-    printf("  max baliq  : %d\n", cfg->max_fish);
-    printf("  faqat meniki: %s\n", cfg->only_mine ? "ha" : "yo'q");
-    printf("  intro      : %s\n", cfg->no_intro ? "o'chiq" : "yoqiq");
-    printf("  o'z PID    : %d\n", proc_self_pid());
-    printf("  CPU soni   : %d\n", proc_cpu_count());
-    printf("  jurnal     : %s\n", eventlog_get(&log, 0)->text);
+#ifdef PDCURSES
+    resize_term(0, 0);      /* PDCurses'da o'lchamni qo'lda yangilash kerak */
+#endif
+    render_aquarium_size(&w, &h);
+    if (w > 0 && h > SAND_ROWS + 2)
+        aquarium_resize(aq, w, h);
+}
+
+/* Akvarium rejimi — 3-bosqich: statik akvarium (sahna bir marta chiziladi) */
+static int run_aquarium_mode(config_t *cfg)
+{
+    aquarium_t aq;
+    snapshot_t snap;
+    view_t     view = { 0, 0, 0, 1.0f, NULL };
+    int        ch;
+
+    /* CPU% uchun ikki snapshot kerak (birinchisida CPU = 0) */
+    if (snapshot_take(&snap) != 0) {
+        fprintf(stderr, "Snapshot olinmadi: %s\n", proc_last_error());
+        return 1;
+    }
+    snapshot_free(&snap);
+    proc_sleep(LIST_SAMPLE_MS / 1000.0);
+    if (snapshot_take(&snap) != 0) {
+        fprintf(stderr, "Snapshot olinmadi: %s\n", proc_last_error());
+        return 1;
+    }
+
+    curses_start();
+    render_init(cfg->force_ascii);
+    aquarium_init(&aq, cfg);
+    handle_resize(&aq);
+    aquarium_sync(&aq, &snap);
+
+    do {
+        render_frame(&aq, &view);
+        wnoutrefresh(stdscr);
+        doupdate();
+        ch = getch();
+        if (ch == KEY_RESIZE)
+            handle_resize(&aq);
+    } while (ch != 'q' && ch != 'Q');
+
+    endwin();
+    aquarium_free(&aq);
     return 0;
 }
 
@@ -190,6 +240,8 @@ int main(int argc, char **argv)
     config_t cfg;
     int      status;
 
+    setlocale(LC_ALL, "");          /* UTF-8 belgilar uchun (ncursesw) */
+    srand((unsigned)time(NULL));
     config_set_defaults(&cfg);
     status = parse_args(argc, argv, &cfg);
     if (status != 0) {
