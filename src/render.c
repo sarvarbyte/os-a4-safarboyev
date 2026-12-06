@@ -24,6 +24,7 @@ enum {
     C_FAM0, C_FAM1, C_FAM2, C_FAM3, C_FAM4, C_FAM5,
     C_DIM0, C_DIM1, C_DIM2, C_DIM3, C_DIM4, C_DIM5,
     C_ICE, C_ICE_MARK, C_ZOMBIE, C_LABEL,
+    C_NEW, C_NEW_FISH,
     C_PANEL_BG, C_PANEL_FG, C_BORDER, C_TITLE, C_GOOD, C_BAD, C_WARN, C_BAR_EMPTY, C_MUTED,
     C_INTRO0, C_INTRO1,
     C_COUNT
@@ -40,6 +41,7 @@ static const short PALETTE_256[C_COUNT] = {
     226, 214, 213, 154, 203, 195,      /* oilalar: sariq, to'q sariq, pushti, yashil-sariq, qizil, oq-moviy */
     178, 172, 170, 112, 167, 152,      /* orqa qatlam uchun xiraroq tuslar */
     123, 231, 248, 252,                /* muz, muz belgisi, zombi, yorliq */
+    118, 231,                          /* yangi jarayon: yashil ★ yorliq, oq miltillash */
     235, 252, 74, 220, 77, 203, 220, 240, 245,   /* panellar */
     226, 214,                          /* intro */
 };
@@ -55,6 +57,7 @@ static const short PALETTE_8[C_COUNT] = {
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
     COLOR_CYAN, COLOR_WHITE, COLOR_WHITE, COLOR_WHITE,
+    COLOR_GREEN, COLOR_WHITE,
     COLOR_BLACK, COLOR_WHITE, COLOR_CYAN, COLOR_YELLOW, COLOR_GREEN, COLOR_RED, COLOR_YELLOW,
     COLOR_WHITE, COLOR_WHITE,
     COLOR_YELLOW, COLOR_YELLOW,
@@ -389,9 +392,17 @@ static void draw_bubbles(const aquarium_t *aq)
 
 /* ---------------------------- Baliqlar ---------------------------- */
 
-/* Baliq rangi: holatga (muz, zombi) yoki oilaga va qatlamga qarab */
+/* Yangi jarayon baliqi hozir "yorqin" fazadami (miltillash: oq <-> oila rangi) */
+static int new_blink_on(const fish_t *f)
+{
+    return f->new_timer > 0.0f && (int)(f->new_timer * NEW_BLINK_HZ * 2.0f) % 2 == 0;
+}
+
+/* Baliq rangi: holatga (muz, zombi), yangi belgisiga yoki oilaga va qatlamga qarab */
 static int fish_color(const fish_t *f)
 {
+    if (new_blink_on(f))
+        return C_NEW_FISH;
     if (f->info.state == PS_ZOMBIE)
         return C_ZOMBIE;
     if (f->info.state == PS_STOPPED)
@@ -406,6 +417,8 @@ static attr_t fish_attr(const fish_t *f, int selected)
 
     if (selected)
         attr |= A_REVERSE;
+    if (f->new_timer > 0.0f)
+        return attr | A_BOLD;                       /* yangi baliq — orqa qatlamda ham yorqin */
     if (fish_fade(f) > 0.0f || (f->layer == 0 && !use_256))
         attr |= A_DIM;
     if (f->layer == 1 && !use_256)
@@ -448,7 +461,7 @@ static void draw_fish(const aquarium_t *aq, const fish_t *f, int selected)
     }
 }
 
-/* Baliqlarni chizish tartibi: orqa qatlam -> oldingi qatlam -> tanlangan eng ustida */
+/* Baliqlarni chizish tartibi: orqa qatlam -> oldingi qatlam -> yangilar -> tanlangan eng ustida */
 static void draw_all_fish(const aquarium_t *aq)
 {
     const fish_t *selected = NULL;
@@ -461,10 +474,14 @@ static void draw_all_fish(const aquarium_t *aq)
                 selected = f;
                 continue;
             }
-            if (f->layer == layer)
+            if (f->layer == layer && f->new_timer <= 0.0f)
                 draw_fish(aq, f, 0);
         }
     }
+    /* Yangi jarayonlar boshqalar ustida — hech narsa ularni to'sib qo'ymasin */
+    for (int i = 0; i < aq->fish_count; i++)
+        if (aq->fish[i].new_timer > 0.0f && &aq->fish[i] != selected)
+            draw_fish(aq, &aq->fish[i], 0);
     if (selected != NULL)
         draw_fish(aq, selected, 1);
 }
@@ -480,17 +497,21 @@ static int label_fits(const aquarium_t *aq, const char *busy, int row, int x, in
     return 1;
 }
 
-/* Bitta baliq yorlig'ini sig'sa chizadi; qaytaradi: 1 — chizildi */
+/* Bitta baliq yorlig'ini sig'sa chizadi; qaytaradi: 1 — chizildi.
+ * Tanlangan baliqda nom + PID; yangi jarayonda "★ nom" yashil rangda.
+ * Ikkalasi ham ustuvor: boshqa yorliqlar bilan to'qnashsa ham chiziladi. */
 static int draw_label(const aquarium_t *aq, char *busy, const fish_t *f, int selected)
 {
     char text[LABEL_LEN + 16];
+    int  is_new = f->new_timer > 0.0f;
+    int  prefix = is_new ? 2 : 0;                    /* "★ " uchun 2 katak */
     int  len, x, row;
 
     if (selected)
         snprintf(text, sizeof(text), "%.*s %d", LABEL_LEN, f->info.name, f->info.pid);
     else
         snprintf(text, sizeof(text), "%.*s", LABEL_LEN, f->info.name);
-    len = (int)strlen(text);
+    len = (int)strlen(text) + prefix;
     x = (int)lroundf(f->x) + fish_width(f) / 2 - len / 2;
     if (x < 0) x = 0;
     if (x + len > aq->width) x = aq->width - len;
@@ -499,14 +520,17 @@ static int draw_label(const aquarium_t *aq, char *busy, const fish_t *f, int sel
         row = (int)lroundf(f->y) + fish_height(f);   /* joy yo'q — ostida */
     if (row < 1 || row >= aq->height - SAND_ROWS)
         return 0;
-    if (!selected && !label_fits(aq, busy, row, x, len))
+    if (!selected && !is_new && !label_fits(aq, busy, row, x, len))
         return 0;
 
     for (int i = 0; i < len; i++) {
+        wchar_t ch = (i >= prefix) ? (wchar_t)(unsigned char)text[i - prefix]
+                   : (i == 0) ? glyph(L'★', '*') : L' ';
+        int     color = selected ? C_TITLE : is_new ? C_NEW : C_LABEL;
+
         busy[row * aq->width + x + i] = 1;
-        put_cell(aq_top + row, x + i, (wchar_t)(unsigned char)text[i],
-                 selected ? C_TITLE : C_LABEL, water_bg(aq, row, x + i),
-                 selected ? A_BOLD : (f->layer == 0 ? A_DIM : 0));
+        put_cell(aq_top + row, x + i, ch, color, water_bg(aq, row, x + i),
+                 (selected || is_new) ? A_BOLD : (f->layer == 0 ? A_DIM : 0));
     }
     return 1;
 }
@@ -550,6 +574,12 @@ static void draw_labels(const aquarium_t *aq)
             sel = &aq->fish[i];
     if (sel != NULL)
         draw_label(aq, busy_buf, sel, 1);
+    /* Yangi jarayonlar yorlig'i — tanlangandan keyin, boshqalardan oldin (ustuvor) */
+    for (int i = 0; i < aq->fish_count; i++)
+        if (aq->fish[i].new_timer > 0.0f && fish_is_selectable(&aq->fish[i]) && &aq->fish[i] != sel) {
+            draw_label(aq, busy_buf, &aq->fish[i], 0);
+            done[i] = 1;
+        }
 
     for (int n = 0; n < aq->fish_count; n++) {
         int best = -1;

@@ -50,6 +50,7 @@ typedef struct {
     fish_size_t size;        /* RSS bo'yicha joriy daraja */
     fish_size_t prev_size;   /* o'sish effekti uchun eski daraja */
     int   seen;              /* sinxronlashda: yangi snapshot'da bormi */
+    float new_timer;         /* > 0 — yangi jarayon belgisi qolgan vaqt (faqat ekranda sanaladi) */
 } fish_t;
 
 /* Akvariumning suzish maydoni: fish_update chegaralar uchun ishlatadi */
@@ -64,6 +65,7 @@ fish_size_t fish_size_from_rss(unsigned long rss_kb);
 void  fish_init(fish_t *f, const proc_info_t *p, int family, int family_pid,
                 const swim_area_t *area, int entering);
 void  fish_set_info(fish_t *f, const proc_info_t *p);
+void  fish_mark_new(fish_t *f, const swim_area_t *area);
 void  fish_start_dying(fish_t *f);
 void  fish_start_leaving(fish_t *f);
 void  fish_update(fish_t *f, float dt, const swim_area_t *area);

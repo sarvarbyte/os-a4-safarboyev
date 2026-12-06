@@ -201,9 +201,19 @@ void fish_set_info(fish_t *f, const proc_info_t *p)
     }
 }
 
+/* Haqiqatan yangi jarayon (fork/exec): NEW_MARK_TIME davomida belgi bilan ko'rsatiladi.
+ * Baliq chetdan uzoqda emas, darhol ekran chetidan kiradi — paydo bo'lgan joyi ko'rinsin. */
+void fish_mark_new(fish_t *f, const swim_area_t *area)
+{
+    f->new_timer = NEW_MARK_TIME;
+    if (f->mode == FISH_ENTERING)
+        f->x = (f->dir > 0) ? (float)-fish_width(f) : (float)area->width;
+}
+
 /* Jarayon tugadi: baliq o'lim animatsiyasini boshlaydi */
 void fish_start_dying(fish_t *f)
 {
+    f->new_timer  = 0.0f;
     f->mode       = FISH_DYING;
     f->mode_timer = 0.0f;
     f->turn_timer = 0.0f;   /* DYING'da bu maydon yuzadagi vaqtni sanaydi */
@@ -307,6 +317,9 @@ void fish_update(fish_t *f, float dt, const swim_area_t *area)
     f->mode_timer += dt;
     if (f->grow_timer > 0.0f)
         f->grow_timer -= dt;
+    /* Yangi belgi vaqti baliq ekranga kirgandan keyin sanaladi — chetdan tashqarida kamaymaydi */
+    if (f->new_timer > 0.0f && f->x + fish_width(f) > 0.0f && f->x < (float)area->width)
+        f->new_timer -= dt;
 
     if (f->mode == FISH_DYING) {
         update_dying(f, dt, area);

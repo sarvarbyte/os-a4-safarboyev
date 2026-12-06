@@ -51,6 +51,9 @@
 #define DYING_FLIP_TIME      0.5f  /* ag'darilishdan oldin to'xtash */
 #define FADE_TIME            0.7f  /* yuzada xiralashib yo'qolish */
 #define ZOMBIE_SINK_SPEED    0.8f  /* skelet qumga cho'kish tezligi */
+#define NEW_MARK_TIME        3.0f  /* yangi jarayon belgisi (★ + miltillash) ekranda turadigan vaqt, s */
+#define NEW_BLINK_HZ         2.5f  /* yangi baliq miltillash chastotasi */
+#define NEW_EXTRA_MAX        10    /* -n limitidan tashqari ko'rsatiladigan yangi jarayonlar */
 #define FAMILY_COLORS        6     /* oilalar uchun ranglar soni */
 #define MAX_FAMILY_DEPTH     64    /* PPID zanjiri bo'ylab ko'pi bilan qadam (sikldan himoya) */
 #define BACK_LAYER_EVERY     3     /* har 3 PID'dan biri orqa qatlamda: pid % 3 == 0 */

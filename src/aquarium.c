@@ -220,8 +220,28 @@ static int compare_cpu_desc(const void *a, const void *b)
     return compare_rss_desc(a, b);
 }
 
+/* Jarayon oldingi snapshot'da yo'q edimi (haqiqatan yangi — fork/exec).
+ * Filtr o'zgarib ekranga qaytgan eski jarayon yangi hisoblanmaydi. */
+static int is_new_process(const aquarium_t *aq, const proc_info_t *p)
+{
+    const proc_info_t *old = find_in_list(&aq->procs, p->pid);
+
+    return aq->synced && (old == NULL || strcmp(old->name, p->name) != 0);
+}
+
+/* Bu PID'ning baliqida hali "yangi" belgisi turibdimi */
+static int has_new_mark(const aquarium_t *aq, int pid)
+{
+    for (int i = 0; i < aq->fish_count; i++)
+        if (aq->fish[i].info.pid == pid && aq->fish[i].new_timer > 0.0f)
+            return 1;
+    return 0;
+}
+
 /* Ekranga chiqadigan jarayonlarni belgilaydi: filtrdan o'tganlar ichidan
- * saralash bo'yicha eng kattalari, ko'pi bilan max_fish ta.
+ * saralash bo'yicha eng kattalari, ko'pi bilan max_fish ta. Bundan tashqari
+ * yangi jarayonlar (ko'pi bilan NEW_EXTRA_MAX ta) kichik bo'lsa ham belgi
+ * davomida ko'rsatiladi — aks holda mayda yangi jarayon umuman ko'rinmasdi.
  * visible[i] = 1 — list->items[i] ekranda. Qaytaradi: ko'rinadiganlar soni. */
 static int choose_visible(const aquarium_t *aq, const proc_list_t *list, char *visible)
 {
@@ -240,8 +260,14 @@ static int choose_visible(const aquarium_t *aq, const proc_list_t *list, char *v
     shown = n < aq->cfg->max_fish ? n : aq->cfg->max_fish;
     for (int i = 0; i < shown; i++)
         visible[cand[i] - list->items] = 1;
+    int extra = 0;
+    for (int i = shown; i < n && extra < NEW_EXTRA_MAX; i++)
+        if (is_new_process(aq, cand[i]) || has_new_mark(aq, cand[i]->pid)) {
+            visible[cand[i] - list->items] = 1;
+            extra++;
+        }
     free(cand);
-    return shown;
+    return shown + extra;
 }
 
 /* Eski va yangi ro'yxatni solishtirib, jurnalga "yangi"/"tugadi" yozadi.
@@ -328,6 +354,8 @@ static int add_fish(aquarium_t *aq, const proc_list_t *list, const proc_info_t *
     fish_init(&aq->fish[aq->fish_count], p, family_color(head), head, &area, entering);
     if (!entering)
         place_in_free_spot(aq, &aq->fish[aq->fish_count], &area);
+    if (is_new_process(aq, p))
+        fish_mark_new(&aq->fish[aq->fish_count], &area);   /* ★ belgisi, 3 s */
     aq->fish_count++;
     return 0;
 }
