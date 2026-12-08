@@ -6,3 +6,5 @@ tools/baliq_tugish
 tools/baliq_tugish.exe
 tools/zombi
 tools/*.d
+tools/poyga
+tools/poyga.exe

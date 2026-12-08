@@ -25,5 +25,6 @@ void render_aquarium_size(int *width, int *height);
 void render_frame(const aquarium_t *aq, const view_t *view);
 void render_intro(const aquarium_t *aq, float progress);
 int  render_fish_at(const aquarium_t *aq, int screen_y, int screen_x);
+const char *render_priority_name(int level);   /* "past", "normal", "yuqori" ... */
 
 #endif /* RENDER_H */

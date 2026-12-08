@@ -26,7 +26,13 @@ typedef struct {
     int           threads;
     int           is_mine;      /* joriy foydalanuvchiga tegishlimi */
     int           is_kernel;    /* Linux: kernel thread (ppid==2 yoki pid==2) */
+    int           priority;     /* rejalashtiruvchi prioriteti: PRIO_MIN..PRIO_MAX, 0 — oddiy */
 } proc_info_t;
+
+/* Prioritet darajalari — ikkala platforma uchun umumiy shkala.
+ * Linux: nice qiymati (19 .. -20), Windows: prioritet sinfi (IDLE .. HIGH). */
+#define PRIO_MIN   (-2)   /* eng past:   nice 19  / IDLE_PRIORITY_CLASS         */
+#define PRIO_MAX   2      /* eng yuqori: nice -10 / HIGH_PRIORITY_CLASS         */
 
 /* Jarayonlar ro'yxati — dinamik massiv */
 typedef struct {
@@ -78,5 +84,11 @@ int    proc_spawn(const char *command, int *pid_out);
  * Qaytaradi: 1 — bitta bola tugadi (*pid_out, *exit_code to'ldiriladi), 0 — tugagan bola yo'q.
  * *by_signal — 1 bo'lsa jarayon signal bilan o'ldirilgan, *exit_code esa signal raqami. */
 int    proc_reap(int *pid_out, int *exit_code, int *by_signal);
+
+/* ---- Rejalashtiruvchi: prioritet ([ va ] tugmalari) ---- */
+
+/* Jarayon prioritetini o'rnatadi (level: PRIO_MIN..PRIO_MAX). Linux: setpriority() — nice;
+ * Windows: SetPriorityClass(). Linux'da prioritetni OSHIRISH faqat root'ga ruxsat. 0 = OK */
+int    proc_set_priority(int pid, int level);
 
 #endif /* PROC_H */

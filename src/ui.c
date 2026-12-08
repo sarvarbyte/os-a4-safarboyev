@@ -166,6 +166,33 @@ static void suspend_or_resume(aquarium_t *aq, int suspend)
     }
 }
 
+/* [ / ]: tanlangan jarayon prioritetini bir pog'ona pasaytiradi (step = -1) yoki
+ * oshiradi (+1). Rejalashtiruvchi CPU'ni prioritet bo'yicha taqsimlaydi — CPU uchun
+ * raqobat bo'lsa (tools/poyga), baliq tezligi darhol o'zgaradi. */
+static void change_priority(aquarium_t *aq, int step)
+{
+    fish_t *f = selected_fish(aq);
+    int     old_level, new_level;
+
+    if (f == NULL || !action_allowed(aq, f, "prioritet"))
+        return;
+    old_level = f->info.priority;
+    new_level = old_level + step;
+    if (new_level < PRIO_MIN || new_level > PRIO_MAX) {
+        eventlog_add(&aq->log, EV_ERROR, "Prioritet allaqachon %s: %s (PID %d)",
+                     render_priority_name(old_level), f->info.name, f->info.pid);
+        return;
+    }
+    if (proc_set_priority(f->info.pid, new_level) != 0) {
+        eventlog_add(&aq->log, EV_ERROR, "%s", proc_last_error());
+        return;
+    }
+    f->info.priority = new_level;                 /* belgi darhol yangilansin */
+    eventlog_add(&aq->log, EV_PRIORITY, "prioritet: %s (PID %d) %s -> %s", f->info.name,
+                 f->info.pid, render_priority_name(old_level), render_priority_name(new_level));
+    sampler_request_now();
+}
+
 /* Tasdiqlash oynasidagi javob (y/n) */
 static void handle_confirm_key(ui_t *ui, aquarium_t *aq, int ch, double now)
 {
@@ -304,6 +331,8 @@ static void handle_normal_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch)
     case 'c':                     suspend_or_resume(aq, 0); break;
     case '/':                     start_edit(ui, UI_FILTER, cfg->filter); break;
     case 'n':                     start_edit(ui, UI_SPAWN, ""); break;
+    case '[':                     change_priority(aq, -1); break;
+    case ']':                     change_priority(aq, +1); break;
     case '+': case '=':           change_speed(ui, 1.25f); break;
     case '-': case '_':           change_speed(ui, 0.8f); break;
     case 'p':

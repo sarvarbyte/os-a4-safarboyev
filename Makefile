@@ -24,7 +24,7 @@ ifeq ($(OS),Windows_NT)
     # PDC_NCMOUSE — getmouse() ncurses bilan bir xil ko'rinishda (sichqoncha kodi bitta)
     CFLAGS    += -Ithird_party/pdcurses/include -DPDC_WIDE -DPDC_FORCE_UTF8 -DPDC_NCMOUSE
     CURSES_LIB = third_party/pdcurses/lib/libpdcurses.a
-    TOOLS      = tools/baliq_tugish$(EXE)
+    TOOLS      = tools/baliq_tugish$(EXE) tools/poyga$(EXE)
 else
     # ---- Linux ----
     EXE        =
@@ -33,7 +33,7 @@ else
     PROC_SRC   = src/proc_linux.c
     PROC_LIBS  =
     CURSES_LIB = -lncursesw
-    TOOLS      = tools/baliq_tugish tools/zombi
+    TOOLS      = tools/baliq_tugish tools/poyga tools/zombi
 endif
 
 LDLIBS = $(CURSES_LIB) $(PROC_LIBS) -lm

@@ -29,7 +29,7 @@
 #define LOG_LINES            4     /* jurnalda ko'rinadigan hodisalar */
 #define LOG_HEIGHT           (LOG_LINES + 2)
 #define INFO_WIDTH           38    /* o'ngdagi ma'lumot paneli kengligi */
-#define INFO_HEIGHT          19
+#define INFO_HEIGHT          22
 #define HIST_LEN             28    /* ma'lumot panelidagi tarix grafigi: so'nggi 28 snapshot */
 
 /* ---- Baliq o'lchami darajalari (RSS chegaralari, KB) ---- */

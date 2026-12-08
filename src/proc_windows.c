@@ -223,6 +223,27 @@ void proc_shutdown(void)
     prev_wall = 0;
 }
 
+/* Prioritet darajalari (PRIO_MIN..PRIO_MAX) va Windows prioritet sinflari mosligi.
+ * REALTIME ataylab yo'q: u tizimning o'zini ham "bo'g'ib" qo'yishi mumkin. */
+static const DWORD priority_classes[PRIO_MAX - PRIO_MIN + 1] = {
+    IDLE_PRIORITY_CLASS,          /* -2 */
+    BELOW_NORMAL_PRIORITY_CLASS,  /* -1 */
+    NORMAL_PRIORITY_CLASS,        /*  0 */
+    ABOVE_NORMAL_PRIORITY_CLASS,  /*  1 */
+    HIGH_PRIORITY_CLASS           /*  2 */
+};
+
+/* GetPriorityClass natijasini darajaga aylantiradi (o'qib bo'lmasa — 0) */
+static int level_from_class(DWORD cls)
+{
+    if (cls == REALTIME_PRIORITY_CLASS)
+        return PRIO_MAX;
+    for (int level = PRIO_MIN; level <= PRIO_MAX; level++)
+        if (priority_classes[level - PRIO_MIN] == cls)
+            return level;
+    return 0;
+}
+
 /* Bitta jarayonning RSS, CPU vaqti va egasini o'qiydi.
  * Ruxsat bo'lmasa (masalan tizim jarayonlari) qiymatlar 0 bo'lib qoladi — bu xato emas. */
 static void read_process_details(proc_info_t *info, unsigned long long *cpu_time)
@@ -249,6 +270,9 @@ static void read_process_details(proc_info_t *info, unsigned long long *cpu_time
 
     if (my_sid_ok && read_token_user(h, &owner) == 0)
         info->is_mine = EqualSid(owner.user.User.Sid, my_sid) ? 1 : 0;
+
+    /* Prioritet sinfi — rejalashtiruvchi shu jarayon thread'lariga qancha CPU berishini belgilaydi */
+    info->priority = level_from_class(GetPriorityClass(h));
 
     CloseHandle(h);
 }
@@ -555,6 +579,31 @@ int proc_reap(int *pid_out, int *exit_code, int *by_signal)
         return 1;
     }
     return 0;
+}
+
+/* ---------------------- Prioritet ---------------------- */
+
+/* SetPriorityClass — jarayonning hamma thread'lari uchun asosiy prioritetni
+ * o'zgartiradi; rejalashtiruvchi yuqori prioritetli thread'larga avval CPU beradi. 0 = OK */
+int proc_set_priority(int pid, int level)
+{
+    HANDLE h;
+    BOOL   ok;
+
+    if (level < PRIO_MIN || level > PRIO_MAX) {
+        set_error("Prioritet chegaradan tashqarida: %d", level);
+        return -1;
+    }
+    h = OpenProcess(PROCESS_SET_INFORMATION, FALSE, (DWORD)pid);
+    if (h == NULL) {
+        set_win_error("prioritet", pid, GetLastError());
+        return -1;
+    }
+    ok = SetPriorityClass(h, priority_classes[level - PRIO_MIN]);
+    if (!ok)
+        set_win_error("prioritet", pid, GetLastError());
+    CloseHandle(h);
+    return ok ? 0 : -1;
 }
 
 /* Oqimni uxlatadi (Sleep millisekund qabul qiladi) */

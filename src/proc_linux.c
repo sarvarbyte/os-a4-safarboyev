@@ -11,6 +11,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/resource.h>
 #include <sys/stat.h>
 #include <sys/types.h>
 #include <sys/wait.h>
@@ -170,6 +171,20 @@ static proc_state_t state_from_char(char c)
     }
 }
 
+/* Prioritet darajalari (PRIO_MIN..PRIO_MAX) uchun nice qiymatlari.
+ * nice: -20 (eng yuqori) .. 19 (eng past); kichik nice — rejalashtiruvchidan ko'proq CPU ulushi. */
+static const int level_nice[PRIO_MAX - PRIO_MIN + 1] = { 19, 5, 0, -5, -10 };
+
+/* nice qiymatini darajaga aylantiradi */
+static int level_from_nice(int nice)
+{
+    if (nice <= -10) return 2;
+    if (nice < 0)    return 1;
+    if (nice == 0)   return 0;
+    if (nice < 10)   return -1;
+    return -2;
+}
+
 /* /proc/PID/stat — kernel har bir jarayon uchun yaratadigan virtual fayl.
  * Undan holat, PPID, CPU vaqti va thread'lar sonini o'qiydi; 0 = OK */
 static int read_stat_file(proc_info_t *info, unsigned long long *ticks)
@@ -179,7 +194,7 @@ static int read_stat_file(proc_info_t *info, unsigned long long *ticks)
     char         *after_name;
     char          state_char;
     unsigned long utime = 0, stime = 0;
-    long          threads = 0;
+    long          nice = 0, threads = 0;
 
     snprintf(path, sizeof(path), "/proc/%d/stat", info->pid);
     if (read_first_line(path, line, sizeof(line)) != 0)
@@ -191,14 +206,15 @@ static int read_stat_file(proc_info_t *info, unsigned long long *ticks)
     if (after_name == NULL)
         return -1;
 
-    /* 3-maydon holat, 4 — ppid, 14 — utime, 15 — stime, 20 — num_threads */
+    /* 3-maydon holat, 4 — ppid, 14 — utime, 15 — stime, 19 — nice, 20 — num_threads */
     if (sscanf(after_name + 2,
-               "%c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu %*d %*d %*d %*d %ld",
-               &state_char, &info->ppid, &utime, &stime, &threads) != 5)
+               "%c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu %*d %*d %*d %ld %ld",
+               &state_char, &info->ppid, &utime, &stime, &nice, &threads) != 6)
         return -1;
 
     info->state   = state_from_char(state_char);
     info->threads = (int)threads;
+    info->priority = level_from_nice((int)nice);
     *ticks = (unsigned long long)utime + stime;
     return 0;
 }
@@ -465,6 +481,28 @@ int proc_reap(int *pid_out, int *exit_code, int *by_signal)
     *by_signal = WIFSIGNALED(status) ? 1 : 0;
     *exit_code = *by_signal ? WTERMSIG(status) : WEXITSTATUS(status);
     return 1;
+}
+
+/* ---------------------- Prioritet ---------------------- */
+
+/* setpriority(PRIO_PROCESS) — jarayonning nice qiymatini o'rnatadi. CFS rejalashtiruvchisi
+ * CPU vaqtini nice'ga bog'liq "og'irlik" bo'yicha taqsimlaydi. Oddiy foydalanuvchi
+ * nice'ni faqat oshira (prioritetni pasaytira) oladi; kamaytirish uchun root kerak. 0 = OK */
+int proc_set_priority(int pid, int level)
+{
+    if (level < PRIO_MIN || level > PRIO_MAX) {
+        set_error("Prioritet chegaradan tashqarida: %d", level);
+        return -1;
+    }
+    if (setpriority(PRIO_PROCESS, (id_t)pid, level_nice[level - PRIO_MIN]) == 0)
+        return 0;
+    if (errno == EACCES || errno == EPERM)
+        set_error("Ruxsat yo'q: prioritet (PID %d) - nice'ni kamaytirish faqat root'ga", pid);
+    else if (errno == ESRCH)
+        set_error("Jarayon topilmadi: PID %d", pid);
+    else
+        set_error("setpriority xatosi (PID %d): %s", pid, strerror(errno));
+    return -1;
 }
 
 /* Oqimni nanosleep bilan uxlatadi */

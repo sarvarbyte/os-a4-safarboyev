@@ -625,22 +625,45 @@ static int label_fits(const aquarium_t *aq, const char *busy, int row, int x, in
     return 1;
 }
 
+/* Prioritet belgisi: ⇈ ↑ (yuqori), ↓ ⇊ (past); oddiy prioritetda 0 (belgi yo'q) */
+static wchar_t priority_mark(int level)
+{
+    switch (level) {
+    case 2:  return glyph(L'⇈', '^');
+    case 1:  return glyph(L'↑', '^');
+    case -1: return glyph(L'↓', 'v');
+    case -2: return glyph(L'⇊', 'v');
+    default: return 0;
+    }
+}
+
+/* Yorliq oxiridagi prioritet belgisini chizadi (bo'sh joy + strelka) */
+static void draw_priority_mark(const aquarium_t *aq, int row, int x, int level)
+{
+    int color = level > 0 ? C_WARN : C_ICE;          /* yuqori — sariq, past — ko'k */
+
+    put_cell(aq_top + row, x, L' ', C_LABEL, water_bg(aq, row, x), 0);
+    put_cell(aq_top + row, x + 1, priority_mark(level), color, water_bg(aq, row, x + 1), A_BOLD);
+}
+
 /* Bitta baliq yorlig'ini sig'sa chizadi; qaytaradi: 1 — chizildi.
- * Tanlangan baliqda nom + PID; yangi jarayonda "★ nom" yashil rangda.
- * Ikkalasi ham ustuvor: boshqa yorliqlar bilan to'qnashsa ham chiziladi. */
+ * Tanlangan baliqda nom + PID; yangi jarayonda "★ nom" yashil rangda;
+ * prioritet oddiy bo'lmasa oxirida strelka (⇈ ↑ ↓ ⇊).
+ * Tanlangan, yangi va tugagan baliq yorlig'i ustuvor: to'qnashsa ham chiziladi. */
 static int draw_label(const aquarium_t *aq, char *busy, const fish_t *f, int selected)
 {
     char text[LABEL_LEN + 16];
     int  is_dead = (f->mode == FISH_DYING);
     int  is_new = !is_dead && f->new_timer > 0.0f;
     int  prefix = (is_new || is_dead) ? 2 : 0;       /* "★ " yoki "× " uchun 2 katak */
+    int  suffix = priority_mark(f->info.priority) ? 2 : 0;   /* " ↑" uchun 2 katak */
     int  len, x, row;
 
     if (selected)
         snprintf(text, sizeof(text), "%.*s %d", LABEL_LEN, f->info.name, f->info.pid);
     else
         snprintf(text, sizeof(text), "%.*s", LABEL_LEN, f->info.name);
-    len = (int)strlen(text) + prefix;
+    len = (int)strlen(text) + prefix + suffix;
     x = (int)lroundf(f->x) + fish_width(f) / 2 - len / 2;
     if (x < 0) x = 0;
     if (x + len > aq->width) x = aq->width - len;
@@ -652,7 +675,11 @@ static int draw_label(const aquarium_t *aq, char *busy, const fish_t *f, int sel
     if (!selected && !is_new && !is_dead && !label_fits(aq, busy, row, x, len))
         return 0;
 
-    for (int i = 0; i < len; i++) {
+    if (suffix) {
+        busy[row * aq->width + x + len - 1] = busy[row * aq->width + x + len - 2] = 1;
+        draw_priority_mark(aq, row, x + len - 2, f->info.priority);
+    }
+    for (int i = 0; i < len - suffix; i++) {
         wchar_t mark = is_dead ? glyph(L'×', 'x') : glyph(L'★', '*');
         wchar_t ch = (i >= prefix) ? (wchar_t)(unsigned char)text[i - prefix]
                    : (i == 0) ? mark : L' ';
@@ -895,6 +922,18 @@ static const char *state_name(proc_state_t s)
     }
 }
 
+/* Prioritet darajasining o'zbekcha nomi (PRIO_MIN..PRIO_MAX) */
+const char *render_priority_name(int level)
+{
+    static const char *names[PRIO_MAX - PRIO_MIN + 1] = {
+        "eng past", "past", "oddiy", "yuqori", "eng yuqori"
+    };
+
+    if (level < PRIO_MIN || level > PRIO_MAX)
+        return "?";
+    return names[level - PRIO_MIN];
+}
+
 /* Ma'lumot panelidagi bitta "kalit: qiymat" qatori */
 static void info_line(int y, int x, const char *key, const char *value, int value_color)
 {
@@ -1019,6 +1058,10 @@ static void draw_info(const aquarium_t *aq)
     info_line(y + 14, ix, "Egasi:", f->info.is_mine ? "siz" : "boshqa / tizim",
               f->info.is_mine ? C_GOOD : C_WARN);
     info_line(y + 15, ix, "Qatlam:", f->layer ? "oldingi" : "orqa", C_PANEL_FG);
+    info_line(y + 16, ix, "Prioritet:", render_priority_name(f->info.priority),
+              f->info.priority > 0 ? C_WARN : f->info.priority < 0 ? C_ICE : C_PANEL_FG);
+    put_text(y + INFO_HEIGHT - 3, ix, "[ ] prioritet  [n] ikra", INFO_WIDTH - 4,
+             C_MUTED, C_PANEL_BG, 0);
     put_text(y + INFO_HEIGHT - 2, ix, "[k] tugatish [s] muzlatish [c] davom", INFO_WIDTH - 4,
              C_MUTED, C_PANEL_BG, 0);
 }
@@ -1031,7 +1074,7 @@ static void draw_help(const view_t *view)
         { "<- -> / Tab", "baliq tanlash" },        { "sichqoncha", "baliqni bosib tanlash" },
         { "Enter", "ma'lumot paneli" },            { "k", "jarayonni tugatish" },
         { "s / c", "muzlatish / davom ettirish" }, { "n", "ikra: yangi jarayon (fork+exec)" },
-        { "u / K / o", "meniki / kernel / RSS-CPU" },
+        { "[ / ]", "prioritet: past / yuqori" },  { "u / K / o", "meniki / kernel / RSS-CPU" },
         { "/", "nom bo'yicha filtr" },             { "+ / -", "animatsiya tezligi" },
         { "p", "pauza" },                          { "h", "shu yordam" },
         { "q", "chiqish" },
