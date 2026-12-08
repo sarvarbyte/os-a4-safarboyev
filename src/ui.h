@@ -12,7 +12,8 @@ typedef enum {
     UI_NORMAL,
     UI_CONFIRM_KILL,    /* "... tugatilsinmi? [y/n]" */
     UI_CONFIRM_FORCE,   /* SIGTERM'dan keyin ham tirik: "SIGKILL yuborilsinmi? [y/n]" */
-    UI_FILTER           /* "/" — nom bo'yicha filtr kiritilmoqda */
+    UI_FILTER,          /* "/" — nom bo'yicha filtr kiritilmoqda */
+    UI_SPAWN            /* "n" — ikra: ishga tushiriladigan buyruq kiritilmoqda */
 } ui_mode_t;
 
 typedef struct {
@@ -24,7 +25,7 @@ typedef struct {
     double    kill_sent_at;       /* SIGTERM yuborilgan vaqt (0 — yo'q) */
     int       kill_pid;
     char      prompt[160];
-    char      filter_edit[FILTER_LEN];
+    char      edit[SPAWN_CMD_LEN];     /* kiritilayotgan matn (filtr yoki ikra buyrug'i) */
 } ui_t;
 
 void ui_init(ui_t *ui);

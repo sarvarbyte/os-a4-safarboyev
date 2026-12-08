@@ -5,6 +5,7 @@
  */
 #include <dirent.h>
 #include <errno.h>
+#include <fcntl.h>
 #include <signal.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -12,6 +13,7 @@
 #include <string.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
 
@@ -394,6 +396,75 @@ double proc_monotonic_time(void)
 
     clock_gettime(CLOCK_MONOTONIC, &ts);
     return (double)ts.tv_sec + (double)ts.tv_nsec / 1e9;
+}
+
+/* ---------------------- Jarayon yaratish (ikra) ---------------------- */
+
+/* Buyruq satrini bo'sh joylar bo'yicha so'zlarga ajratadi (argv). buf o'zgartiriladi.
+ * Qaytaradi: so'zlar soni (argv oxiri NULL bilan tugaydi). Qo'shtirnoq qo'llab-quvvatlanmaydi. */
+static int split_command(char *buf, char *argv[], int max_args)
+{
+    int   argc = 0;
+    char *word = strtok(buf, " \t");
+
+    while (word != NULL && argc < max_args - 1) {
+        argv[argc++] = word;
+        word = strtok(NULL, " \t");
+    }
+    argv[argc] = NULL;
+    return argc;
+}
+
+/* fork() — joriy jarayonning nusxasini yaratadi (bola). Bola execvp() bilan o'z
+ * "tanasini" yangi dasturga almashtiradi; PID o'zgarmaydi. 0 = OK */
+int proc_spawn(const char *command, int *pid_out)
+{
+    char  buf[SPAWN_CMD_LEN];
+    char *argv[SPAWN_MAX_ARGS];
+    pid_t pid;
+
+    snprintf(buf, sizeof(buf), "%s", command);
+    if (split_command(buf, argv, SPAWN_MAX_ARGS) == 0) {
+        set_error("Buyruq bo'sh");
+        return -1;
+    }
+    pid = fork();
+    if (pid < 0) {
+        set_error("fork() xatosi: %s", strerror(errno));
+        return -1;
+    }
+    if (pid == 0) {
+        /* --- BOLA jarayon --- terminalni akvarium chizmoqda, shuning uchun
+         * bolaning kirish/chiqishi /dev/null ga yo'naltiriladi */
+        int null_fd = open("/dev/null", O_RDWR);
+
+        if (null_fd >= 0) {
+            dup2(null_fd, STDIN_FILENO);
+            dup2(null_fd, STDOUT_FILENO);
+            dup2(null_fd, STDERR_FILENO);
+            close(null_fd);
+        }
+        execvp(argv[0], argv);
+        _exit(SPAWN_EXEC_FAILED);   /* exec muvaffaqiyatli bo'lsa, bu qatorga hech qachon yetmaydi */
+    }
+    /* --- OTA jarayon (akvarium) --- */
+    *pid_out = (int)pid;
+    return 0;
+}
+
+/* waitpid(-1, WNOHANG) — tugagan bolaning qaytish kodini oladi va uni jarayonlar
+ * jadvalidan o'chiradi. Shu chaqirilmaguncha tugagan bola ZOMBI bo'lib turadi. */
+int proc_reap(int *pid_out, int *exit_code, int *by_signal)
+{
+    int   status;
+    pid_t pid = waitpid(-1, &status, WNOHANG);
+
+    if (pid <= 0)
+        return 0;                   /* tugagan bola yo'q (yoki bolalar umuman yo'q) */
+    *pid_out = (int)pid;
+    *by_signal = WIFSIGNALED(status) ? 1 : 0;
+    *exit_code = *by_signal ? WTERMSIG(status) : WEXITSTATUS(status);
+    return 1;
 }
 
 /* Oqimni nanosleep bilan uxlatadi */

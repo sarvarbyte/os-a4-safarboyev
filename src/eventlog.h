@@ -13,6 +13,8 @@ typedef enum {
     EV_NEW,      /* yangi jarayon  — yashil '+' */
     EV_EXIT,     /* jarayon tugadi — qizil '-' */
     EV_SIGNAL,   /* signal yuborildi — sariq belgi */
+    EV_SPAWN,    /* ikra: akvarium o'zi jarayon yaratdi — moviy belgi */
+    EV_PRIORITY, /* prioritet o'zgartirildi — sariq strelka */
     EV_ERROR     /* xato — qizil '!' */
 } event_type_t;
 

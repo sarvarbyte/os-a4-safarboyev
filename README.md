@@ -108,6 +108,7 @@ Makefile maqsadlari: `make`, `make tools`, `make run`, `make list` (`./akvarium 
 | `k` | Jarayonni tugatish (tasdiq so'raladi: `[y/n]`) |
 | `s` | Muzlatish (`SIGSTOP` / `SuspendThread`) |
 | `c` | Davom ettirish (`SIGCONT` / `ResumeThread`) |
+| `n` | **Ikra:** buyruq kiritib, yangi jarayon yaratish (`fork` + `execvp` / `CreateProcess`). Akvarium ota bo'ladi, tugagach `wait` bilan qaytish kodi jurnalga yoziladi |
 | `u` | Faqat o'z jarayonlarim / hammasi |
 | `K` | Kernel jarayonlarini ko'rsatish/yashirish |
 | `o` | Saralash: RSS ↔ CPU |
@@ -195,7 +196,7 @@ Umumiy qatlam platformani bilmaydi: unda bitta ham `#ifdef _WIN32` yo'q. Platfor
 | CPU vaqti va CPU% | `compute_cpu_percent` (ikkala platformada): ikki snapshot orasidagi farq |
 | Signallar: SIGTERM, SIGKILL, SIGSTOP, SIGCONT | `proc_linux.c: send_signal`, `proc_kill`, `proc_force_kill`, `proc_suspend`, `proc_resume` |
 | Foydalanuvchi va huquqlar (UID / SID, EPERM) | `proc_linux.c` (`st_uid == getuid()`), `proc_windows.c: read_token_user`, `ui.c: log_result` |
-| `fork()`, `waitpid()`, `CreateProcess()` | `tools/baliq_tugish.c` |
+| `fork()`, `exec()`, `waitpid()`, `CreateProcess()` | `proc_linux.c: proc_spawn, proc_reap`, `proc_windows.c: proc_spawn, proc_reap`, `ui.c: spawn_command, reap_children` (ikra), `tools/baliq_tugish.c` |
 | Zombi jarayon | `tools/zombi.c`, `fish.c` (skelet sprite) |
 | Thread'lar va sinxronizatsiya (mutex, double buffer) | `snapshot.c` (`sampler_main`, `sampler_poll`), `proc_windows.c` (`stopped_lock`) |
 | Signal handler | `main.c: on_quit_signal` (faqat bayroq o'rnatadi) |
@@ -213,6 +214,7 @@ Umumiy qatlam platformani bilmaydi: unda bitta ham `#ifdef _WIN32` yo'q. Platfor
 | Muzlatish | `SIGSTOP` / `SIGCONT` (kernel holati `T`) | Har bir thread uchun `SuspendThread` / `ResumeThread` (holat yo'q, ro'yxatni o'zimiz yuritamiz) |
 | Zombi | Bor: ota `wait()` qilmaguncha holat `Z` | Yo'q: «ota kutishi» mexanizmi yo'q |
 | Yangi jarayon | `fork()` (nusxa) + `exec()` | `CreateProcess()` (yangi dastur bilan birdan) |
+| Bolani kutish | `waitpid()`: qaytish kodi yoki signal raqami; chaqirilmasa bola zombi | `WaitForSingleObject` + `GetExitCodeProcess`; handle `CloseHandle` bilan yopiladi |
 | Ota jarayon tugasa | Bola PID 1 ga (init) o'tadi | PPID eskiligicha qoladi, ota yo'q bo'lib qoladi |
 | Curses | ncursesw | PDCurses (wincon) |
 
@@ -222,11 +224,12 @@ Umumiy qatlam platformani bilmaydi: unda bitta ham `#ifdef _WIN32` yo'q. Platfor
 2. `h` bosing. Yordam oynasida tugmalar va **o'lchangan FPS (≈120)** ko'rinadi. 60 Hz ekranda (proyektor) `--fps 60` bilan ishga tushiring.
 3. Brauzer yoki Telegram'ni oching. 1–2 soniyada yangi baliqlar suzib kiradi va jurnalga `+ yangi: ...` yoziladi. Yopilganda baliqlar ag'darilib yuzaga chiqadi (`− tugadi: ...`).
 4. Boshqa terminalda `tools\baliq_tugish.exe 5` ni ishga tushiring. Bir xil rangli 5 ta har xil kattalikdagi baliq paydo bo'ladi. CPU'si yuqorilari tezroq suzadi, keyin birin-ketin tugaydi. Shu yerda `fork()` va `CreateProcess()` farqini tushuntiring.
-5. `/` bilan `baliq` deb filtrlang, `Tab` bilan baliqni tanlang, `Enter` bilan panelni oching (PID, PPID, oila boshi, RAM/CPU progress-barlari).
-6. `s` bosing: baliq muzlaydi (`*`). Task Manager'da (yoki Linux'da `ps -o stat`) jarayon to'xtagani ko'rinadi. `c` bosing: davom etadi.
-7. `k` → `y` bosing: jarayon tugaydi. Akvariumning o'zini tanlab `k` bosing: **rad etiladi**.
-8. **WSL (Linux)**'da: `./akvarium` va boshqa terminalda `./tools/zombi`. Skelet-baliq paydo bo'ladi, 30 s dan keyin yo'qoladi. `ps -o pid,stat,comm` da `Z` holati ko'rinadi.
-9. Terminal oynasi o'lchamini o'zgartiring: hammasi qayta joylashadi. `q` bosing: terminal toza tiklanadi.
+5. **Ikra:** `n` bosib `ping -n 5 127.0.0.1` (Linux: `sleep 5`) yozing. Akvarium o'zi bola jarayon yaratadi: yangi baliq `★` bilan paydo bo'ladi, otasi (akvarium) bilan nuqtali chiziq bog'lanadi. Tugaganda jurnalda `wait: ... qaytish kodi 0`. Noto'g'ri buyruq yozib, xato qanday ushlanishini ko'rsating.
+6. `/` bilan `baliq` deb filtrlang, `Tab` bilan baliqni tanlang, `Enter` bilan panelni oching (PID, PPID, oila boshi, RAM/CPU progress-barlari).
+7. `s` bosing: baliq muzlaydi (`*`). Task Manager'da (yoki Linux'da `ps -o stat`) jarayon to'xtagani ko'rinadi. `c` bosing: davom etadi.
+8. `k` → `y` bosing: jarayon tugaydi. Akvariumning o'zini tanlab `k` bosing: **rad etiladi**.
+9. **WSL (Linux)**'da: `./akvarium` va boshqa terminalda `./tools/zombi`. Skelet-baliq paydo bo'ladi, 30 s dan keyin yo'qoladi. `ps -o pid,stat,comm` da `Z` holati ko'rinadi.
+10. Terminal oynasi o'lchamini o'zgartiring: hammasi qayta joylashadi. `q` bosing: terminal toza tiklanadi.
 
 ## Qo'shimcha hujjatlar
 

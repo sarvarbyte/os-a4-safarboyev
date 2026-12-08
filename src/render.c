@@ -848,6 +848,8 @@ static void draw_log(const aquarium_t *aq)
         case EV_NEW:    icon = L'+';                color = C_GOOD; break;
         case EV_EXIT:   icon = glyph(L'−', '-');    color = C_BAD;  break;
         case EV_SIGNAL: icon = glyph(L'↯', '~');    color = C_WARN; break;
+        case EV_SPAWN:  icon = glyph(L'◉', 'o');    color = C_LINK_CHILD; break;
+        case EV_PRIORITY: icon = glyph(L'⇅', '^');  color = C_WARN; break;
         default:        icon = L'!';                color = C_BAD;  break;
         }
         put_cell(top + 1 + k, 2, icon, color, C_PANEL_BG, A_BOLD);
@@ -1028,8 +1030,8 @@ static void draw_help(const view_t *view)
     static const char *keys[][2] = {
         { "<- -> / Tab", "baliq tanlash" },        { "sichqoncha", "baliqni bosib tanlash" },
         { "Enter", "ma'lumot paneli" },            { "k", "jarayonni tugatish" },
-        { "s / c", "muzlatish / davom ettirish" }, { "u", "faqat meniki / hammasi" },
-        { "K", "kernel jarayonlari" },             { "o", "saralash: RSS <-> CPU" },
+        { "s / c", "muzlatish / davom ettirish" }, { "n", "ikra: yangi jarayon (fork+exec)" },
+        { "u / K / o", "meniki / kernel / RSS-CPU" },
         { "/", "nom bo'yicha filtr" },             { "+ / -", "animatsiya tezligi" },
         { "p", "pauza" },                          { "h", "shu yordam" },
         { "q", "chiqish" },

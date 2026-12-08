@@ -21,6 +21,7 @@
 #define ERROR_TEXT_LEN   160
 #define MAX_STOPPED      64      /* biz muzlatgan jarayonlar ro'yxatining sig'imi */
 #define LIST_START_CAP   256     /* ro'yxatning boshlang'ich sig'imi */
+#define MAX_SPAWNED      32      /* ikra: bir vaqtda kuzatiladigan bolalar */
 
 /* Oldingi snapshot'dagi bitta jarayonning CPU vaqti (CPU% hisoblash uchun) */
 typedef struct {
@@ -55,6 +56,16 @@ static LARGE_INTEGER qpc_freq;                       /* QueryPerformanceCounter 
 static int             stopped_pids[MAX_STOPPED];
 static int             stopped_count = 0;
 static pthread_mutex_t stopped_lock = PTHREAD_MUTEX_INITIALIZER;
+
+/* Ikra: biz CreateProcess bilan yaratgan bolalar va ularning handle'lari.
+ * Faqat UI (asosiy) oqimi ishlatadi — mutex kerak emas. */
+typedef struct {
+    int    pid;
+    HANDLE handle;
+} spawned_t;
+
+static spawned_t spawned[MAX_SPAWNED];
+static int       spawned_count = 0;
 
 /* Xato matnini printf formatida yozib qo'yadi */
 static void set_error(const char *fmt, ...)
@@ -204,6 +215,9 @@ int proc_init(void)
 void proc_shutdown(void)
 {
     timeEndPeriod(1);
+    for (int i = 0; i < spawned_count; i++)   /* bolalar ishlashda davom etadi, faqat handle yopiladi */
+        CloseHandle(spawned[i].handle);
+    spawned_count = 0;
     free(prev_cpu.items);
     memset(&prev_cpu, 0, sizeof(prev_cpu));
     prev_wall = 0;
@@ -482,6 +496,65 @@ double proc_monotonic_time(void)
 
     QueryPerformanceCounter(&now);
     return (double)now.QuadPart / (double)qpc_freq.QuadPart;
+}
+
+/* ---------------------- Jarayon yaratish (ikra) ---------------------- */
+
+/* Windows'da fork() yo'q: CreateProcess bitta chaqiruvda yangi jarayonni yaratadi
+ * VA unga dasturni yuklaydi (Linux'dagi fork + exec birga). Konsol dasturi (ping)
+ * yashirin konsolda ishlaydi (CREATE_NO_WINDOW) — akvarium ekrani buzilmasin;
+ * Linux'dagi /dev/null ga o'xshash. GUI dasturlar (notepad) o'z oynasini ochadi.
+ * Jarayon handle'i saqlab qolinadi: keyin u orqali tugaganini bilamiz. 0 = OK */
+int proc_spawn(const char *command, int *pid_out)
+{
+    char                cmdline[SPAWN_CMD_LEN];
+    STARTUPINFOA        si;
+    PROCESS_INFORMATION pi;
+
+    if (spawned_count >= MAX_SPAWNED) {
+        set_error("Ikra: bir vaqtda ko'pi bilan %d ta bola", MAX_SPAWNED);
+        return -1;
+    }
+    /* CreateProcess buyruq satrini o'zgartirishi mumkin — nusxa beramiz */
+    snprintf(cmdline, sizeof(cmdline), "%s", command);
+    memset(&si, 0, sizeof(si));
+    si.cb = sizeof(si);
+    if (!CreateProcessA(NULL, cmdline, NULL, NULL, FALSE, CREATE_NO_WINDOW,
+                        NULL, NULL, &si, &pi)) {
+        DWORD code = GetLastError();
+
+        if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND)
+            set_error("Buyruq topilmadi: %s", command);
+        else
+            set_error("CreateProcess xatosi: Windows kodi %lu", (unsigned long)code);
+        return -1;
+    }
+    CloseHandle(pi.hThread);                 /* asosiy thread handle'i kerak emas */
+    spawned[spawned_count].pid = (int)pi.dwProcessId;
+    spawned[spawned_count].handle = pi.hProcess;
+    spawned_count++;
+    *pid_out = (int)pi.dwProcessId;
+    return 0;
+}
+
+/* Biz yaratgan bolalardan tugaganini topadi (Linux'dagi waitpid WNOHANG o'rnida):
+ * WaitForSingleObject(h, 0) — kutmasdan "tugadimi?" deb so'raydi. */
+int proc_reap(int *pid_out, int *exit_code, int *by_signal)
+{
+    for (int i = 0; i < spawned_count; i++) {
+        DWORD code = 0;
+
+        if (WaitForSingleObject(spawned[i].handle, 0) != WAIT_OBJECT_0)
+            continue;                        /* hali ishlayapti */
+        GetExitCodeProcess(spawned[i].handle, &code);
+        CloseHandle(spawned[i].handle);      /* handle yopilmasa, kernel jarayon yozuvini saqlab turadi */
+        *pid_out = spawned[i].pid;
+        *exit_code = (int)code;
+        *by_signal = 0;                      /* Windows'da signal yo'q */
+        spawned[i] = spawned[--spawned_count];
+        return 1;
+    }
+    return 0;
 }
 
 /* Oqimni uxlatadi (Sleep millisekund qabul qiladi) */

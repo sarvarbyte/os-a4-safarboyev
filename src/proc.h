@@ -63,4 +63,20 @@ double proc_monotonic_time(void);
 /* Joriy oqimni berilgan soniyaga uxlatadi */
 void   proc_sleep(double seconds);
 
+/* ---- Jarayon yaratish va kutish ("ikra" — n tugmasi) ---- */
+
+#define SPAWN_CMD_LEN      128   /* buyruq satrining eng katta uzunligi */
+#define SPAWN_MAX_ARGS     16    /* Linux: argv dagi so'zlar soni (NULL bilan) */
+#define SPAWN_EXEC_FAILED  127   /* exec bajarilmasa bola shu kod bilan chiqadi (shell'lardagi kabi) */
+
+/* Buyruqni yangi bola jarayon sifatida ishga tushiradi
+ * (Linux: fork() + execvp(); Windows: CreateProcess()). *pid_out — bolaning PID'i; 0 = OK */
+int    proc_spawn(const char *command, int *pid_out);
+
+/* Biz yaratgan bolalardan biri tugagan bo'lsa, uni "yig'ib oladi" (Linux: waitpid(WNOHANG),
+ * Windows: WaitForSingleObject(0) + GetExitCodeProcess). Bloklanmaydi.
+ * Qaytaradi: 1 — bitta bola tugadi (*pid_out, *exit_code to'ldiriladi), 0 — tugagan bola yo'q.
+ * *by_signal — 1 bo'lsa jarayon signal bilan o'ldirilgan, *exit_code esa signal raqami. */
+int    proc_reap(int *pid_out, int *exit_code, int *by_signal);
+
 #endif /* PROC_H */

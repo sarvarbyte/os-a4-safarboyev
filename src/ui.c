@@ -190,26 +190,58 @@ static void handle_confirm_key(ui_t *ui, aquarium_t *aq, int ch, double now)
     }
 }
 
-/* ---------------------------- Filtr ---------------------------- */
+/* ---------------------- Matn kiritish: filtr va ikra ---------------------- */
 
-/* "/" bosilganda: filtr kiritish rejimi */
-static void start_filter(ui_t *ui, const config_t *cfg)
+/* So'rov oynasidagi matnni yangilaydi: "Sarlavha: matn_" */
+static void update_edit_prompt(ui_t *ui)
 {
-    snprintf(ui->filter_edit, sizeof(ui->filter_edit), "%s", cfg->filter);
-    ui->mode = UI_FILTER;
-    snprintf(ui->prompt, sizeof(ui->prompt), "Filtr (nom): %s_", ui->filter_edit);
+    const char *title = (ui->mode == UI_FILTER) ? "Filtr (nom)" : "Ikra - buyruq (fork+exec)";
+
+    snprintf(ui->prompt, sizeof(ui->prompt), "%s: %s_", title, ui->edit);
     ui->view.prompt = ui->prompt;
 }
 
-/* Filtr matnini tahrirlash: harflar, Backspace, Enter (qo'llash), Esc (bekor qilish) */
-static void handle_filter_key(ui_t *ui, config_t *cfg, int ch)
+/* Matn kiritish rejimini boshlaydi ("/" — filtr, "n" — ikra) */
+static void start_edit(ui_t *ui, ui_mode_t mode, const char *initial)
 {
-    size_t len = strlen(ui->filter_edit);
+    snprintf(ui->edit, sizeof(ui->edit), "%s", initial);
+    ui->mode = mode;
+    update_edit_prompt(ui);
+}
+
+/* Ikra: kiritilgan buyruqni yangi bola jarayon sifatida ishga tushiradi.
+ * Akvarium — ota, yangi baliq uning yonida paydo bo'ladi va tanlanadi. */
+static void spawn_command(aquarium_t *aq, const char *command)
+{
+    int pid;
+
+    if (command[0] == '\0')
+        return;                                   /* bo'sh — bekor qilindi */
+    if (proc_spawn(command, &pid) != 0) {
+        eventlog_add(&aq->log, EV_ERROR, "%s", proc_last_error());
+        return;
+    }
+    eventlog_add(&aq->log, EV_SPAWN, "ikra: '%.40s' (PID %d, ota: akvarium %d)",
+                 command, pid, proc_self_pid());
+    aq->selected_pid = pid;                       /* yangi baliq darhol tanlanadi */
+    sampler_request_now();
+}
+
+/* Matnni tahrirlash: harflar, Backspace, Enter (qo'llash), Esc (bekor qilish) */
+static void handle_edit_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch)
+{
+    size_t len = strlen(ui->edit);
+    size_t max = (ui->mode == UI_FILTER) ? sizeof(cfg->filter) : sizeof(ui->edit);
 
     if (ch == '\n' || ch == '\r' || ch == KEY_ENTER) {
-        snprintf(cfg->filter, sizeof(cfg->filter), "%s", ui->filter_edit);  /* bo'sh — filtr yo'q */
+        if (ui->mode == UI_FILTER) {
+            /* bo'sh — filtr yo'q; uzunlik kiritishda FILTER_LEN - 1 bilan cheklangan */
+            snprintf(cfg->filter, sizeof(cfg->filter), "%.*s", FILTER_LEN - 1, ui->edit);
+            sampler_request_now();
+        } else {
+            spawn_command(aq, ui->edit);
+        }
         clear_prompt(ui);
-        sampler_request_now();
         return;
     }
     if (ch == 27) {
@@ -217,12 +249,12 @@ static void handle_filter_key(ui_t *ui, config_t *cfg, int ch)
         return;
     }
     if ((ch == KEY_BACKSPACE || ch == 8 || ch == 127) && len > 0) {
-        ui->filter_edit[len - 1] = '\0';
-    } else if (ch >= 32 && ch < 127 && len + 1 < sizeof(ui->filter_edit)) {
-        ui->filter_edit[len] = (char)ch;
-        ui->filter_edit[len + 1] = '\0';
+        ui->edit[len - 1] = '\0';
+    } else if (ch >= 32 && ch < 127 && len + 1 < max) {
+        ui->edit[len] = (char)ch;
+        ui->edit[len + 1] = '\0';
     }
-    snprintf(ui->prompt, sizeof(ui->prompt), "Filtr (nom): %s_", ui->filter_edit);
+    update_edit_prompt(ui);
 }
 
 /* ---------------------------- Tugmalar ---------------------------- */
@@ -270,7 +302,8 @@ static void handle_normal_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch)
     case 'k':                     ask_kill(ui, aq); break;
     case 's':                     suspend_or_resume(aq, 1); break;
     case 'c':                     suspend_or_resume(aq, 0); break;
-    case '/':                     start_filter(ui, cfg); break;
+    case '/':                     start_edit(ui, UI_FILTER, cfg->filter); break;
+    case 'n':                     start_edit(ui, UI_SPAWN, ""); break;
     case '+': case '=':           change_speed(ui, 1.25f); break;
     case '-': case '_':           change_speed(ui, 0.8f); break;
     case 'p':
@@ -293,18 +326,42 @@ void ui_handle_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch, double now)
     switch (ui->mode) {
     case UI_CONFIRM_KILL:
     case UI_CONFIRM_FORCE: handle_confirm_key(ui, aq, ch, now); break;
-    case UI_FILTER:        handle_filter_key(ui, cfg, ch); break;
+    case UI_FILTER:
+    case UI_SPAWN:         handle_edit_key(ui, aq, cfg, ch); break;
     default:               handle_normal_key(ui, aq, cfg, ch); break;
     }
 }
 
-/* Har kadrda chaqiriladi: SIGTERM'dan 2 s keyin jarayon hali tirik bo'lsa —
- * SIGKILL taklif qilinadi (TZ 3.1). SIGTERM'ni jarayon ushlab, e'tiborsiz qoldirishi mumkin. */
+/* Ikra bolalaridan tugaganlarini "yig'ib oladi" (wait) va qaytish kodini jurnalga yozadi.
+ * Ota wait qilmaguncha tugagan bola Linux'da zombi bo'lib turadi — shuning uchun har kadrda. */
+static void reap_children(aquarium_t *aq)
+{
+    int pid, code, by_signal;
+
+    while (proc_reap(&pid, &code, &by_signal)) {
+        const proc_info_t *p = aquarium_find_proc(aq, pid);
+        const char        *name = p != NULL ? p->name : "bola";
+
+        if (by_signal)
+            eventlog_add(&aq->log, EV_EXIT, "wait: %s (PID %d) signal %d bilan o'ldirilgan",
+                         name, pid, code);
+        else if (code == SPAWN_EXEC_FAILED)
+            eventlog_add(&aq->log, EV_ERROR, "wait: PID %d - exec bajarilmadi (buyruq topilmadi?)", pid);
+        else
+            eventlog_add(&aq->log, EV_EXIT, "wait: %s (PID %d) tugadi, qaytish kodi %d",
+                         name, pid, code);
+    }
+}
+
+/* Har kadrda chaqiriladi: ikra bolalarini yig'ib oladi; SIGTERM'dan 2 s keyin jarayon
+ * hali tirik bo'lsa — SIGKILL taklif qilinadi (TZ 3.1). SIGTERM'ni jarayon ushlab,
+ * e'tiborsiz qoldirishi mumkin. */
 void ui_tick(ui_t *ui, aquarium_t *aq, double now)
 {
     const proc_info_t *p;
     char               text[160];
 
+    reap_children(aq);
     if (ui->kill_pid == 0 || now - ui->kill_sent_at < KILL_CHECK_DELAY || ui->mode != UI_NORMAL)
         return;
     p = aquarium_find_proc(aq, ui->kill_pid);
