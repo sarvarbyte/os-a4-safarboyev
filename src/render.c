@@ -1126,6 +1126,38 @@ static void draw_menu(const view_t *view)
     put_text(y + h - 2, x + 3, hint, w - 6, C_MUTED, C_PANEL_BG, 0);
 }
 
+/* "Ishlamoqda" oynasi (yuqori o'ng burchak, ma'lumot paneli ochiq bo'lsa uning chap
+ * tomonida): har ikra bolasi uchun 3 qator — nomi va taymer, progress chizig'i,
+ * hozir nima bo'layotgani so'z bilan. */
+static void draw_running(const view_t *view)
+{
+    int     w = RUN_BOX_WIDTH, h = 2 + 3 * view->run_count;
+    int     x = COLS - w - (view->show_info ? INFO_WIDTH : 0), y = aq_top;
+    int     bar_w = w - 6;
+    wchar_t full = render_unicode() ? L'█' : L'#', empty = render_unicode() ? L'░' : L'.';
+
+    if (x < 0)
+        return;                                   /* terminal juda tor — chizmaymiz */
+    draw_box(y, x, h, w, "Ishlamoqda");
+    for (int i = 0; i < view->run_count; i++) {
+        int row = y + 1 + 3 * i;
+        int tlen = (int)strlen(view->run_timer[i]);
+
+        put_text(row, x + 3, view->run_title[i], w - 8 - tlen, C_TITLE, C_PANEL_BG, A_BOLD);
+        put_text(row, x + w - 3 - tlen, view->run_timer[i], tlen, C_WARN, C_PANEL_BG, A_BOLD);
+        if (view->run_progress[i] >= 0.0f) {
+            int filled = (int)(view->run_progress[i] * bar_w + 0.5f);
+
+            for (int c = 0; c < bar_w; c++)
+                put_cell(row + 1, x + 3 + c, c < filled ? full : empty,
+                         c < filled ? C_GOOD : C_BAR_EMPTY, C_PANEL_BG, 0);
+        } else {
+            put_text(row + 1, x + 3, "vaqti oldindan noma'lum", bar_w, C_MUTED, C_PANEL_BG, 0);
+        }
+        put_text(row + 2, x + 3, view->run_doing[i], w - 6, C_PANEL_FG, C_PANEL_BG, 0);
+    }
+}
+
 /* "Natija" oynasi: ikra bolasi tugagach — jurnal ustida, pastki markazda.
  * 1-qator: vaqt va qaytish kodi, 2-qator: demo nimani ko'rsatdi, 3-qator: wait haqida. */
 static void draw_result(const view_t *view)
@@ -1193,6 +1225,8 @@ void render_frame(const aquarium_t *aq, const view_t *view)
     draw_depth_scale(aq);
     draw_status(aq, view);
     draw_log(aq);
+    if (view->run_count > 0)
+        draw_running(view);
     if (view->show_info)
         draw_info(aq);
     if (view->show_help)

@@ -110,7 +110,7 @@ Makefile maqsadlari: `make`, `make tools`, `make run`, `make list` (`./akvarium 
 | `k` | Jarayonni tugatish (tasdiq so'raladi: `[y/n]`) |
 | `s` | Muzlatish (`SIGSTOP` / `SuspendThread`) |
 | `c` | Davom ettirish (`SIGCONT` / `ResumeThread`) |
-| `n` | **Ikra menyusi:** tayyor demolar (poyga, baliq oilasi, ping/sleep, bloknot/zombi, xato buyruq) yoki o'z buyrug'ingizni yozib, yangi jarayon yaratish. Bola tugagach **«Natija» oynasi**: qancha ishladi, qaytish kodi nimani bildiradi, demo nimani ko'rsatdi (12 s dan keyin o'zi yopiladi, `Esc` — darhol) (`fork` + `execvp` / `CreateProcess`). Akvarium ota bo'ladi, tugagach `wait` bilan qaytish kodi jurnalga yoziladi |
+| `n` | **Ikra menyusi:** tayyor demolar (poyga, baliq oilasi, ping/sleep, bloknot-yetim jarayon/zombi, xato buyruq) yoki o'z buyrug'ingizni yozib, yangi jarayon yaratish. Bola tugagach **«Natija» oynasi**: qancha ishladi, qaytish kodi nimani bildiradi, demo nimani ko'rsatdi ; ishlab turganida yuqori o'ng burchakda **«Ishlamoqda» oynasi** — taymer (`qoldi 52 s`), progress chizig'i va hozir nima bo'layotgani (12 s dan keyin o'zi yopiladi, `Esc` — darhol) (`fork` + `execvp` / `CreateProcess`). Akvarium ota bo'ladi, tugagach `wait` bilan qaytish kodi jurnalga yoziladi |
 | `[` / `]` | **Prioritet:** tanlangan jarayon prioritetini pasaytirish / oshirish (Linux `setpriority` — nice, Windows `SetPriorityClass`). Baliq yorlig'ida `⇈ ↑ ↓ ⇊` belgisi |
 | `u` | Faqat o'z jarayonlarim / hammasi |
 | `K` | Kernel jarayonlarini ko'rsatish/yashirish |

@@ -195,8 +195,12 @@ static void change_priority(aquarium_t *aq, int step)
 
 /* ------------------------- "Natija" oynasi ------------------------- */
 
-/* Qo'lda yozilgan buyruq uchun umumiy izoh (demolarda o'z izohi bor) */
-#define NOTE_CUSTOM "Siz yozgan buyruq akvariumning bola jarayoni sifatida ishladi."
+/* Qo'lda yozilgan buyruq uchun "demo" yozuvi: vaqti noma'lum, umumiy izohlar */
+static const proc_demo_t CUSTOM_DEMO = {
+    "O'z buyrug'ingiz", NULL, 0,
+    "Siz yozgan buyruq ishlayapti; akvarium uning tugashini kutyapti.",
+    "Siz yozgan buyruq akvariumning bola jarayoni sifatida ishladi."
+};
 
 /* Bola k tugmasi bilan tugatilgan bo'lsa — demo izohi o'rniga */
 #define NOTE_KILLED "Siz uni k tugmasi bilan tugatdingiz: jarayon o'z ishini oxirigacha qilmadi."
@@ -218,7 +222,7 @@ static void show_result(ui_t *ui, double now, const char *title,
 
 /* Yangi ikra bolasini jadvalga yozadi (tugaganda nomi va izohi kerak bo'ladi).
  * Jadval to'lsa — bola baribir ishlaydi, faqat "Natija" oynasi chiqmaydi. */
-static void remember_child(ui_t *ui, int pid, const char *label, const char *note, double now)
+static void remember_child(ui_t *ui, int pid, const char *label, const proc_demo_t *demo, double now)
 {
     for (int i = 0; i < SPAWN_TRACK_MAX; i++) {
         spawn_record_t *r = &ui->children[i];
@@ -226,7 +230,7 @@ static void remember_child(ui_t *ui, int pid, const char *label, const char *not
         if (r->pid == 0) {
             r->pid = pid;
             r->started = now;
-            r->note = note;
+            r->demo = demo;
             r->killed = 0;
             snprintf(r->label, sizeof(r->label), "%.60s", label);
             return;
@@ -307,11 +311,11 @@ static void start_edit(ui_t *ui, ui_mode_t mode, const char *initial)
 }
 
 /* Ikra: buyruqni yangi bola jarayon sifatida ishga tushiradi. label — jurnaldagi nom
- * (menyudan bo'lsa demo nomi, qo'lda yozilgan bo'lsa buyruqning o'zi), note — tugagach
- * "Natija" oynasida chiqadigan izoh. Akvarium — ota, yangi baliq uning yonida paydo
- * bo'ladi va tanlanadi. */
+ * (menyudan bo'lsa demo nomi, qo'lda yozilgan bo'lsa buyruqning o'zi), demo — kutilgan
+ * vaqti, "Ishlamoqda" va "Natija" oynalaridagi matnlar. Akvarium — ota, yangi baliq
+ * uning yonida paydo bo'ladi va tanlanadi. */
 static void spawn_command(ui_t *ui, aquarium_t *aq, const char *command, const char *label,
-                          const char *note, double now)
+                          const proc_demo_t *demo, double now)
 {
     int  pid;
     char title[RESULT_LEN];
@@ -322,12 +326,12 @@ static void spawn_command(ui_t *ui, aquarium_t *aq, const char *command, const c
         /* jarayon umuman yaratilmadi (Windows: CreateProcess xatosi) — natija darhol */
         eventlog_add(&aq->log, EV_ERROR, "%s", proc_last_error());
         snprintf(title, sizeof(title), "Natija: %.60s", label);
-        show_result(ui, now, title, "Jarayon yaratilmadi.", proc_last_error(), note);
+        show_result(ui, now, title, "Jarayon yaratilmadi.", proc_last_error(), demo->note);
         return;
     }
     eventlog_add(&aq->log, EV_SPAWN, "ikra: %.40s (PID %d, ota: akvarium %d)",
                  label, pid, proc_self_pid());
-    remember_child(ui, pid, label, note, now);
+    remember_child(ui, pid, label, demo, now);
     aq->selected_pid = pid;                       /* yangi baliq darhol tanlanadi */
     sampler_request_now();
 }
@@ -344,7 +348,7 @@ static void handle_edit_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch, dou
             snprintf(cfg->filter, sizeof(cfg->filter), "%.*s", FILTER_LEN - 1, ui->edit);
             sampler_request_now();
         } else {
-            spawn_command(ui, aq, ui->edit, ui->edit, NOTE_CUSTOM, now);
+            spawn_command(ui, aq, ui->edit, ui->edit, &CUSTOM_DEMO, now);
         }
         clear_prompt(ui);
         return;
@@ -404,7 +408,7 @@ static void run_menu_item(ui_t *ui, aquarium_t *aq, int index, double now)
     else if (index >= 0 && index < n) {
         /* qisqa nom — sarlavhaning ":" gacha qismi ("Ping: 5 soniya ..." -> "Ping") */
         snprintf(name, sizeof(name), "%.*s", (int)strcspn(demos[index].title, ":"), demos[index].title);
-        spawn_command(ui, aq, demos[index].command, name, demos[index].note, now);
+        spawn_command(ui, aq, demos[index].command, name, &demos[index], now);
     }
 }
 
@@ -516,7 +520,7 @@ static void show_child_result(ui_t *ui, int pid, int code, int by_signal, double
         return;
     snprintf(title, sizeof(title), "Natija: %.60s (PID %d)", r->label, pid);
     describe_exit(how, sizeof(how), code, by_signal, now - r->started);
-    show_result(ui, now, title, how, r->killed ? NOTE_KILLED : r->note,
+    show_result(ui, now, title, how, r->killed ? NOTE_KILLED : r->demo->note,
                 "Ota (akvarium) wait orqali kodni oldi - bola jarayonlar jadvalidan o'chdi.");
     r->pid = 0;                                   /* jadvaldagi joy bo'shadi */
 }
@@ -543,6 +547,38 @@ static void reap_children(ui_t *ui, aquarium_t *aq, double now)
     }
 }
 
+/* "Ishlamoqda" oynasi uchun ma'lumot: hali tugamagan ikra bolalari, har biri uchun
+ * nomi, taymer ("qoldi 12 s") va progress. Vaqti noma'lum bo'lsa (bloknot) —
+ * qancha vaqtdan beri ishlayotgani. Har kadrda chaqiriladi. */
+static void update_running(ui_t *ui, double now)
+{
+    view_t *v = &ui->view;
+
+    v->run_count = 0;
+    for (int i = 0; i < SPAWN_TRACK_MAX && v->run_count < RUN_SHOW_MAX; i++) {
+        const spawn_record_t *r = &ui->children[i];
+        int                   k = v->run_count;
+        double                elapsed = now - r->started;
+
+        if (r->pid == 0)
+            continue;
+        snprintf(v->run_title[k], sizeof(v->run_title[k]), "%.50s (PID %d)", r->label, r->pid);
+        v->run_doing[k] = r->demo->doing;
+        if (r->demo->seconds <= 0) {
+            snprintf(v->run_timer[k], sizeof(v->run_timer[k]), "%d s ishlayapti", (int)elapsed);
+            v->run_progress[k] = -1.0f;
+        } else if (elapsed < r->demo->seconds) {
+            snprintf(v->run_timer[k], sizeof(v->run_timer[k]), "qoldi %d s",
+                     (int)(r->demo->seconds - elapsed) + 1);
+            v->run_progress[k] = (float)(elapsed / r->demo->seconds);
+        } else {
+            snprintf(v->run_timer[k], sizeof(v->run_timer[k]), "tugamoqda...");
+            v->run_progress[k] = 1.0f;
+        }
+        v->run_count++;
+    }
+}
+
 /* Har kadrda chaqiriladi: ikra bolalarini yig'ib oladi; SIGTERM'dan 2 s keyin jarayon
  * hali tirik bo'lsa — SIGKILL taklif qilinadi (TZ 3.1). SIGTERM'ni jarayon ushlab,
  * e'tiborsiz qoldirishi mumkin. */
@@ -552,6 +588,7 @@ void ui_tick(ui_t *ui, aquarium_t *aq, double now)
     char               text[160];
 
     reap_children(ui, aq, now);
+    update_running(ui, now);
     if (ui->view.show_result && now > ui->result_until)
         ui->view.show_result = 0;                 /* "Natija" oynasi o'zi yopiladi */
     if (ui->kill_pid == 0 || now - ui->kill_sent_at < KILL_CHECK_DELAY || ui->mode != UI_NORMAL)

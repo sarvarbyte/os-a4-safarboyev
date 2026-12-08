@@ -91,6 +91,8 @@ int    proc_reap(int *pid_out, int *exit_code, int *by_signal);
 typedef struct {
     const char *title;
     const char *command;
+    int         seconds;   /* taxminan qancha ishlaydi (0 — oldindan noma'lum, masalan bloknot) */
+    const char *doing;     /* ishlayotganda "Ishlamoqda" oynasida: hozir nima bo'lyapti */
     const char *note;      /* tugagach "Natija" oynasida: bu demo nimani ko'rsatdi */
 } proc_demo_t;
 

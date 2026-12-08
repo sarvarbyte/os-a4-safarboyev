@@ -598,14 +598,19 @@ int proc_demo_list(const proc_demo_t **items)
     static char        poyga[SPAWN_CMD_LEN], oila[SPAWN_CMD_LEN];
     static proc_demo_t demos[] = {
         { "Poyga: 3 jarayon bitta yadroda (keyin [ ] bilan prioritet)", NULL,
+          60, "3 jarayon CPU 0 uchun navbatda. Birini tanlab ] bosing.",
           "3 jarayon bitta yadro uchun navbatda turdi: rejalashtiruvchi CPU'ni prioritetga qarab bo'ldi." },
         { "Baliq oilasi: 5 bola jarayon, page fault pufakchalari", NULL,
+          46, "5 bola xotira olib-qaytaryapti: sariq pufaklar - page fault.",
           "Ota 5 bola yaratdi; har bola xotira olib-qaytardi: har yangi sahifa - page fault." },
         { "Ping: 5 soniya ishlaydi, keyin wait qaytish kodini oladi", "ping -n 6 127.0.0.1",
+          5, "PING 127.0.0.1 ga paket yubormoqda; akvarium uni kutyapti.",
           "Bola jarayon ishladi va o'zi tugadi; ota (akvarium) tugashini kutib, natijani oldi." },
-        { "Bloknot: oynali (GUI) dastur", "notepad",
-          "Oynali dastur ham oddiy jarayon: oyna yopilganda jarayon ham tugadi." },
+        { "Bloknot: ishga tushiruvchi va yetim (orphan) jarayon", "notepad",
+          0, "notepad.exe haqiqiy Bloknotni ishga tushirmoqda...",
+          "notepad.exe faqat ishga tushiruvchi: Bloknotni yaratib chiqdi - Bloknot otasiz (yetim)." },
         { "Ataylab xato: yo'q dastur - xato qanday ushlanadi", "mavjud_emas_dastur",
+          0, "Dastur ishga tushirilmoqda...",
           "CreateProcess xato qaytardi: bunday dastur yo'q, jarayon yaratilmadi. Akvarium yiqilmadi." },
     };
     char *slash;

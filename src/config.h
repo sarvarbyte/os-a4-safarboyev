@@ -18,6 +18,8 @@
 #define RESULT_LEN           120   /* bitta qatorning eng katta uzunligi */
 #define RESULT_SHOW_SECONDS  12.0  /* "Natija" oynasi shuncha soniyadan keyin o'zi yopiladi */
 #define SPAWN_TRACK_MAX      32    /* ikra bolalari jadvali (nomi, izohi, boshlangan vaqti) */
+#define RUN_SHOW_MAX         3     /* "Ishlamoqda" oynasida ko'pi bilan shuncha bola */
+#define RUN_BOX_WIDTH        64    /* "Ishlamoqda" oynasining kengligi */
 
 /* ---- Animatsiya va vaqt ---- */
 #define TARGET_FPS           120   /* kadrlar soni / soniya (standart; 120 Hz ekran uchun) */

@@ -24,6 +24,13 @@ typedef struct {
     int         show_result;
     char        result_title[RESULT_LEN];
     char        result_text[RESULT_LINES][RESULT_LEN];
+    /* "Ishlamoqda" oynasi (yuqori o'ng burchak): hozir ishlayotgan ikra bolalari.
+     * ui_tick har kadrda to'ldiradi; progress < 0 — vaqti oldindan noma'lum */
+    int         run_count;
+    char        run_title[RUN_SHOW_MAX][RESULT_LEN];   /* "Ping (PID 123)" */
+    char        run_timer[RUN_SHOW_MAX][32];           /* "qoldi 3 s" */
+    const char *run_doing[RUN_SHOW_MAX];               /* hozir nima bo'lyapti */
+    float       run_progress[RUN_SHOW_MAX];            /* 0..1 */
 } view_t;
 
 void render_init(int force_ascii);

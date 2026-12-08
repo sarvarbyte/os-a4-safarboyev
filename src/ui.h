@@ -22,7 +22,7 @@ typedef struct {
     int         pid;            /* 0 — bo'sh joy */
     double      started;        /* ishga tushgan vaqt (soniya) */
     char        label[64];      /* demo nomi yoki qo'lda yozilgan buyruq */
-    const char *note;           /* demo nimani ko'rsatadi (proc_demo_t.note) */
+    const proc_demo_t *demo;    /* qaysi demo: izohi, kutilgan vaqti, "nima bo'lyapti" matni */
     int         killed;         /* 1 — uni foydalanuvchi k tugmasi bilan tugatgan */
 } spawn_record_t;
 
