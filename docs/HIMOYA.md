@@ -13,7 +13,7 @@ PID — jarayon raqami, PPID — uni yaratgan ota jarayon raqami. `aquarium.c: f
 `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS)` + `Process32First/Next` (PID, PPID, nom, thread'lar soni). Xotira — `GetProcessMemoryInfo` (WorkingSetSize), CPU vaqti — `GetProcessTimes`, egasi — access token'dagi SID.
 
 ### 5. CPU% qanday hisoblanadi?
-Bitta o'lchovdan CPU% chiqmaydi — ikki snapshot orasidagi farq kerak: `Δ(jarayon CPU vaqti) / Δ(real vaqt) × 100`. Biz uni bitta yadroga nisbatan hisoblaymiz va 100 bilan cheklaymiz (PROGRESS.md, 8-qaror). Shu sabab `--list` 0.5 s oraliqda ikki marta o'lchaydi.
+Bitta o'lchovdan CPU% chiqmaydi — ikki snapshot orasidagi farq kerak: `Δ(jarayon CPU vaqti) / Δ(real vaqt) × 100`. Biz uni bitta yadroga nisbatan hisoblaymiz va 100 bilan cheklaymiz. Shu sabab `--list` 0.5 s oraliqda ikki marta o'lchaydi.
 
 ### 6. RSS nima? Nega VSZ emas?
 RSS (Resident Set Size) — jarayonning hozir fizik RAM'dagi sahifalari. VSZ — butun virtual manzil maydoni, unga ishlatilmagan, ajratilgan, lekin tegilmagan xotira ham kiradi. Baliq kattaligi haqiqiy RAM yukini ko'rsatishi kerak, shuning uchun RSS. `baliq_tugish` da `memset` aynan shuning uchun: tegilmagan `malloc` RSS'ni oshirmaydi.
@@ -69,7 +69,7 @@ Faqat `volatile sig_atomic_t` bayroq o'rnatiladi. Handler istalgan joyda (masala
 `proc.h` — platformadan mustaqil interfeys. Uning ikki realizatsiyasi bor: `proc_linux.c` va `proc_windows.c`. Makefile OS'ni aniqlab kerakli faylni yig'adi. Umumiy kodda (`main`, `aquarium`, `render`, `ui`) bitta ham `#ifdef _WIN32` yo'q.
 
 ### 20. Nega Windows'da PDCurses, ncurses emas?
-O'lchadik: MSYS2'dagi MinGW ncurses haqiqiy konsolda faqat 8 rang beradi. PDCurses 3.9 (wincon) `WIDE=Y UTF8=Y` bilan yig'ildi — Windows Terminal'da 256 juft rang va Unicode. Loyihaga faqat tayyor `.a` va `curses.h` qo'shilgan (PROGRESS.md, 6-qaror).
+O'lchadik: MSYS2'dagi MinGW ncurses haqiqiy konsolda faqat 8 rang beradi. PDCurses 3.9 (wincon) `WIDE=Y UTF8=Y` bilan yig'ildi — Windows Terminal'da 256 juft rang va Unicode. Loyihaga faqat tayyor `.a` va `curses.h` qo'shilgan.
 
 ### 21. Monoton soat nima uchun kerak?
 Tizim soati (`time()`) foydalanuvchi yoki NTP o'zgartirsa orqaga sakrashi mumkin — animatsiya buziladi. `CLOCK_MONOTONIC` / `QueryPerformanceCounter` faqat oldinga yuradi.

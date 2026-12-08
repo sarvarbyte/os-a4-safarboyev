@@ -57,7 +57,7 @@ const char *proc_last_error(void);
 int  proc_self_pid(void);
 int  proc_cpu_count(void);
 
-/* ---- TZ 2.2 interfeysiga qo'shimchalar (sababi PROGRESS.md da) ---- */
+/* ---- TZ 2.2 interfeysiga qo'shimchalar ---- */
 
 /* Majburiy tugatish (Linux: SIGKILL — ushlab bo'lmaydi; Windows: TerminateProcess); 0 = OK */
 int    proc_force_kill(int pid);
