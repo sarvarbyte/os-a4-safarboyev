@@ -236,9 +236,10 @@ static void start_edit(ui_t *ui, ui_mode_t mode, const char *initial)
     update_edit_prompt(ui);
 }
 
-/* Ikra: kiritilgan buyruqni yangi bola jarayon sifatida ishga tushiradi.
+/* Ikra: buyruqni yangi bola jarayon sifatida ishga tushiradi. label — jurnaldagi nom
+ * (menyudan bo'lsa demo nomi, qo'lda yozilgan bo'lsa buyruqning o'zi).
  * Akvarium — ota, yangi baliq uning yonida paydo bo'ladi va tanlanadi. */
-static void spawn_command(aquarium_t *aq, const char *command)
+static void spawn_command(aquarium_t *aq, const char *command, const char *label)
 {
     int pid;
 
@@ -248,8 +249,8 @@ static void spawn_command(aquarium_t *aq, const char *command)
         eventlog_add(&aq->log, EV_ERROR, "%s", proc_last_error());
         return;
     }
-    eventlog_add(&aq->log, EV_SPAWN, "ikra: '%.40s' (PID %d, ota: akvarium %d)",
-                 command, pid, proc_self_pid());
+    eventlog_add(&aq->log, EV_SPAWN, "ikra: %.40s (PID %d, ota: akvarium %d)",
+                 label, pid, proc_self_pid());
     aq->selected_pid = pid;                       /* yangi baliq darhol tanlanadi */
     sampler_request_now();
 }
@@ -266,7 +267,7 @@ static void handle_edit_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch)
             snprintf(cfg->filter, sizeof(cfg->filter), "%.*s", FILTER_LEN - 1, ui->edit);
             sampler_request_now();
         } else {
-            spawn_command(aq, ui->edit);
+            spawn_command(aq, ui->edit, ui->edit);
         }
         clear_prompt(ui);
         return;
@@ -282,6 +283,66 @@ static void handle_edit_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch)
         ui->edit[len + 1] = '\0';
     }
     update_edit_prompt(ui);
+}
+
+/* ---------------------------- Ikra menyusi ---------------------------- */
+
+#define MENU_CUSTOM_TITLE "O'z buyrug'ingizni yozish..."
+
+/* "n": menyuni ochadi — platformaga mos tayyor demolar + oxirida qo'lda yozish */
+static void open_spawn_menu(ui_t *ui)
+{
+    const proc_demo_t *demos;
+    int                n = proc_demo_list(&demos);
+
+    if (n > MENU_MAX - 1)
+        n = MENU_MAX - 1;                         /* oxirgi joy — "o'z buyrug'ingiz" */
+    for (int i = 0; i < n; i++)
+        ui->view.menu_items[i] = demos[i].title;
+    ui->view.menu_items[n] = MENU_CUSTOM_TITLE;
+    ui->view.menu_count = n + 1;
+    ui->view.menu_sel = 0;
+    ui->mode = UI_SPAWN_MENU;
+}
+
+/* Menyuni yopadi */
+static void close_spawn_menu(ui_t *ui)
+{
+    ui->view.menu_count = 0;
+    ui->mode = UI_NORMAL;
+}
+
+/* Menyudagi tanlangan bandni bajaradi: demo — darhol ishga tushadi,
+ * oxirgi band — buyruqni qo'lda yozish oynasi ochiladi */
+static void run_menu_item(ui_t *ui, aquarium_t *aq, int index)
+{
+    const proc_demo_t *demos;
+    int                n = proc_demo_list(&demos);
+    int                custom = (index == ui->view.menu_count - 1);
+
+    close_spawn_menu(ui);
+    if (custom)
+        start_edit(ui, UI_SPAWN, "");
+    else if (index >= 0 && index < n)
+        spawn_command(aq, demos[index].command, demos[index].title);
+}
+
+/* Menyu tugmalari: strelkalar / Tab — yurish, 1..9 — to'g'ridan-to'g'ri tanlash,
+ * Enter — bajarish, Esc yoki n — yopish */
+static void handle_menu_key(ui_t *ui, aquarium_t *aq, int ch)
+{
+    int count = ui->view.menu_count;
+
+    if (ch == KEY_UP || ch == KEY_BTAB)
+        ui->view.menu_sel = (ui->view.menu_sel + count - 1) % count;
+    else if (ch == KEY_DOWN || ch == '\t')
+        ui->view.menu_sel = (ui->view.menu_sel + 1) % count;
+    else if (ch >= '1' && ch < '1' + count)
+        run_menu_item(ui, aq, ch - '1');
+    else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER)
+        run_menu_item(ui, aq, ui->view.menu_sel);
+    else if (ch == 27 || ch == 'n' || ch == 'q')
+        close_spawn_menu(ui);
 }
 
 /* ---------------------------- Tugmalar ---------------------------- */
@@ -330,7 +391,7 @@ static void handle_normal_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch)
     case 's':                     suspend_or_resume(aq, 1); break;
     case 'c':                     suspend_or_resume(aq, 0); break;
     case '/':                     start_edit(ui, UI_FILTER, cfg->filter); break;
-    case 'n':                     start_edit(ui, UI_SPAWN, ""); break;
+    case 'n':                     open_spawn_menu(ui); break;
     case '[':                     change_priority(aq, -1); break;
     case ']':                     change_priority(aq, +1); break;
     case '+': case '=':           change_speed(ui, 1.25f); break;
@@ -355,6 +416,7 @@ void ui_handle_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch, double now)
     switch (ui->mode) {
     case UI_CONFIRM_KILL:
     case UI_CONFIRM_FORCE: handle_confirm_key(ui, aq, ch, now); break;
+    case UI_SPAWN_MENU:    handle_menu_key(ui, aq, ch); break;
     case UI_FILTER:
     case UI_SPAWN:         handle_edit_key(ui, aq, cfg, ch); break;
     default:               handle_normal_key(ui, aq, cfg, ch); break;

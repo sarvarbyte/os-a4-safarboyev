@@ -16,6 +16,10 @@ typedef struct {
     float       speed_factor;  /* +/-: animatsiya tezligi */
     const char *prompt;        /* tasdiqlash yoki filtr so'rovi (NULL — yo'q) */
     double      fps;           /* o'lchangan kadrlar tezligi (yordam oynasida) */
+    /* Ikra menyusi (n): menu_count > 0 bo'lsa markazda ro'yxat chiziladi */
+    const char *menu_items[MENU_MAX];
+    int         menu_count;
+    int         menu_sel;      /* tanlangan qator (0 dan) */
 } view_t;
 
 void render_init(int force_ascii);

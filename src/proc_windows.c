@@ -590,6 +590,35 @@ int proc_reap(int *pid_out, int *exit_code, int *by_signal)
     return 0;
 }
 
+/* Ikra menyusi: Windows uchun demo buyruqlar. tools\ yo'li akvarium.exe joylashgan
+ * papkadan olinadi (GetModuleFileName), bo'sh joy bo'lsa ham ishlashi uchun qo'shtirnoqda. */
+int proc_demo_list(const proc_demo_t **items)
+{
+    static char        dir[MAX_PATH];
+    static char        poyga[SPAWN_CMD_LEN], oila[SPAWN_CMD_LEN];
+    static proc_demo_t demos[] = {
+        { "Poyga: 3 jarayon bitta yadroda (keyin [ ] bilan prioritet)", NULL },
+        { "Baliq oilasi: 5 bola jarayon, page fault pufakchalari", NULL },
+        { "Ping: 5 soniya ishlaydi, keyin wait qaytish kodini oladi", "ping -n 6 127.0.0.1" },
+        { "Bloknot: oynali (GUI) dastur", "notepad" },
+        { "Xato buyruq: CreateProcess xatosini ko'rish", "mavjud_emas_dastur" },
+    };
+    char *slash;
+
+    if (dir[0] == '\0') {
+        GetModuleFileNameA(NULL, dir, sizeof(dir));
+        slash = strrchr(dir, '\\');
+        if (slash != NULL)
+            *slash = '\0';                       /* "...\akvarium.exe" -> "..." */
+        snprintf(poyga, sizeof(poyga), "\"%s\\tools\\poyga.exe\" 3", dir);
+        snprintf(oila, sizeof(oila), "\"%s\\tools\\baliq_tugish.exe\" 5", dir);
+        demos[0].command = poyga;
+        demos[1].command = oila;
+    }
+    *items = demos;
+    return (int)(sizeof(demos) / sizeof(demos[0]));
+}
+
 /* ---------------------- Prioritet ---------------------- */
 
 /* SetPriorityClass — jarayonning hamma thread'lari uchun asosiy prioritetni

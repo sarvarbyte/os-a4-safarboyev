@@ -1078,7 +1078,7 @@ static void draw_help(const view_t *view)
     static const char *keys[][2] = {
         { "<- -> / Tab", "baliq tanlash" },        { "sichqoncha", "baliqni bosib tanlash" },
         { "Enter", "ma'lumot paneli" },            { "k", "jarayonni tugatish" },
-        { "s / c", "muzlatish / davom ettirish" }, { "n (ikra)", "yangi jarayon (fork+exec)" },
+        { "s / c", "muzlatish / davom ettirish" }, { "n (ikra)", "menyu: demo jarayonlar" },
         { "[ / ]", "prioritet: past / yuqori" },  { "u / K / o", "meniki / kernel / RSS-CPU" },
         { "/", "nom bo'yicha filtr" },             { "+ / -", "animatsiya tezligi" },
         { "p / h / q", "pauza / yordam / chiqish" },
@@ -1098,6 +1098,32 @@ static void draw_help(const view_t *view)
     snprintf(fps_text, sizeof(fps_text), "FPS: %.1f   Unicode: %s", view->fps,
              use_unicode ? "ha" : "yo'q");
     put_text(y + h - 2, x + 3, fps_text, w - 6, C_MUTED, C_PANEL_BG, 0);
+}
+
+/* Ikra menyusi: markazda ramka, raqamlangan bandlar, tanlangani teskari rangda */
+static void draw_menu(const view_t *view)
+{
+    const char *hint = "Strelka yoki 1-9: tanlash   Enter: ishga tushirish   Esc: yopish";
+    char        line[96];
+    int         w = (int)strlen(hint) + 6, h = view->menu_count + 6;
+    int         y, x;
+
+    for (int i = 0; i < view->menu_count; i++)
+        if ((int)strlen(view->menu_items[i]) + 10 > w)
+            w = (int)strlen(view->menu_items[i]) + 10;
+    if (w > COLS - 2)
+        w = COLS - 2;
+    y = (LINES - h) / 2;
+    x = (COLS - w) / 2;
+    draw_box(y, x, h, w, "Ikra: yangi jarayon (fork + exec)");
+    for (int i = 0; i < view->menu_count; i++) {
+        int selected = (i == view->menu_sel);
+
+        snprintf(line, sizeof(line), " %d  %-*s", i + 1, w - 10, view->menu_items[i]);
+        put_text(y + 2 + i, x + 2, line, w - 4, selected ? C_TITLE : C_PANEL_FG, C_PANEL_BG,
+                 selected ? (A_REVERSE | A_BOLD) : 0);
+    }
+    put_text(y + h - 2, x + 3, hint, w - 6, C_MUTED, C_PANEL_BG, 0);
 }
 
 /* Pastdagi so'rov oynasi (tasdiqlash yoki filtr kiritish) */
@@ -1148,6 +1174,8 @@ void render_frame(const aquarium_t *aq, const view_t *view)
         draw_info(aq);
     if (view->show_help)
         draw_help(view);
+    if (view->menu_count > 0)
+        draw_menu(view);
     if (view->prompt != NULL)
         draw_prompt(view->prompt);
 }

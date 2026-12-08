@@ -73,7 +73,7 @@ void   proc_sleep(double seconds);
 
 /* ---- Jarayon yaratish va kutish ("ikra" — n tugmasi) ---- */
 
-#define SPAWN_CMD_LEN      128   /* buyruq satrining eng katta uzunligi */
+#define SPAWN_CMD_LEN      600   /* buyruq satrining eng katta uzunligi (to'liq yo'l sig'sin) */
 #define SPAWN_MAX_ARGS     16    /* Linux: argv dagi so'zlar soni (NULL bilan) */
 #define SPAWN_EXEC_FAILED  127   /* exec bajarilmasa bola shu kod bilan chiqadi (shell'lardagi kabi) */
 
@@ -86,6 +86,17 @@ int    proc_spawn(const char *command, int *pid_out);
  * Qaytaradi: 1 — bitta bola tugadi (*pid_out, *exit_code to'ldiriladi), 0 — tugagan bola yo'q.
  * *by_signal — 1 bo'lsa jarayon signal bilan o'ldirilgan, *exit_code esa signal raqami. */
 int    proc_reap(int *pid_out, int *exit_code, int *by_signal);
+
+/* Ikra menyusidagi tayyor demo: ekrandagi nom va ishga tushiriladigan buyruq */
+typedef struct {
+    const char *title;
+    const char *command;
+} proc_demo_t;
+
+/* Shu platformaga mos demo buyruqlar ro'yxati (tools/ yo'li dastur papkasidan
+ * hisoblanadi — akvarium qaysi papkadan ochilganidan qat'i nazar ishlaydi).
+ * *items — massivga ko'rsatkich; qaytaradi: elementlar soni. */
+int    proc_demo_list(const proc_demo_t **items);
 
 /* ---- Rejalashtiruvchi: prioritet ([ va ] tugmalari) ---- */
 

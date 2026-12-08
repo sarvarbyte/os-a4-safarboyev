@@ -12,6 +12,8 @@
 #define DEFAULT_MAX_FISH     60    /* ekrandagi baliqlar chegarasi */
 #define MAX_FISH_LIMIT       500   /* -n uchun yuqori chegara */
 #define FILTER_LEN           32    /* nom filtri uzunligi */
+#define MENU_MAX             10    /* ikra menyusidagi qatorlar soni (ko'pi bilan) */
+#define EDIT_LEN             100   /* so'rov oynasida qo'lda yoziladigan matn (filtr, buyruq) */
 
 /* ---- Animatsiya va vaqt ---- */
 #define TARGET_FPS           120   /* kadrlar soni / soniya (standart; 120 Hz ekran uchun) */

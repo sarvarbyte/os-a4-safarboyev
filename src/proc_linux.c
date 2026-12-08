@@ -24,6 +24,7 @@
 #define LIST_START_CAP   256
 #define PATH_LEN         64
 #define LINE_LEN         512
+#define PATH_MAX_LEN     512     /* /proc/self/exe dan o'qiladigan yo'l uchun */
 
 /* Oldingi snapshot'dagi bitta jarayonning hisoblagichlari (CPU% va page fault/s uchun) */
 typedef struct {
@@ -496,6 +497,40 @@ int proc_reap(int *pid_out, int *exit_code, int *by_signal)
     *by_signal = WIFSIGNALED(status) ? 1 : 0;
     *exit_code = *by_signal ? WTERMSIG(status) : WEXITSTATUS(status);
     return 1;
+}
+
+/* Ikra menyusi: Linux uchun demo buyruqlar. tools/ yo'li dastur faylining papkasidan
+ * olinadi: /proc/self/exe — joriy jarayon dasturiga ko'rsatuvchi simvolik havola.
+ * Eslatma: buyruq bo'sh joy bo'yicha bo'linadi, papka nomida bo'sh joy bo'lmasin. */
+int proc_demo_list(const proc_demo_t **items)
+{
+    static char        dir[PATH_MAX_LEN];
+    static char        poyga[SPAWN_CMD_LEN], oila[SPAWN_CMD_LEN], zombi[SPAWN_CMD_LEN];
+    static proc_demo_t demos[] = {
+        { "Poyga: 3 jarayon bitta yadroda (keyin [ ] bilan prioritet)", NULL },
+        { "Baliq oilasi: 5 bola jarayon (fork), page fault pufakchalari", NULL },
+        { "Zombi: bola tugaydi, ota 30 s wait qilmaydi", NULL },
+        { "Sleep: 5 soniya uxlaydi, keyin wait qaytish kodini oladi", "sleep 5" },
+        { "Xato buyruq: exec xatosini ko'rish (kod 127)", "mavjud_emas_dastur" },
+    };
+
+    if (dir[0] == '\0') {
+        ssize_t len = readlink("/proc/self/exe", dir, sizeof(dir) - 1);
+        char   *slash;
+
+        dir[len > 0 ? len : 0] = '\0';
+        slash = strrchr(dir, '/');
+        if (slash != NULL)
+            *slash = '\0';                       /* ".../akvarium" -> "..." */
+        snprintf(poyga, sizeof(poyga), "%s/tools/poyga 3", dir);
+        snprintf(oila, sizeof(oila), "%s/tools/baliq_tugish 5", dir);
+        snprintf(zombi, sizeof(zombi), "%s/tools/zombi", dir);
+        demos[0].command = poyga;
+        demos[1].command = oila;
+        demos[2].command = zombi;
+    }
+    *items = demos;
+    return (int)(sizeof(demos) / sizeof(demos[0]));
 }
 
 /* ---------------------- Prioritet ---------------------- */
