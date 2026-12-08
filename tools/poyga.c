@@ -30,7 +30,7 @@
 
 #define MIN_RACERS     2
 #define MAX_RACERS     8
-#define RACE_SECONDS   120   /* poyga davomiyligi — keyin bolalar o'zi tugaydi */
+#define RACE_SECONDS   60    /* poyga davomiyligi — keyin bolalar o'zi tugaydi */
 #define BASE_MB        10    /* har bola xotirasi: 10, 20, 40 ... MB — baliqlar */
                              /* har xil chuqurlikda, alohida "yo'lak"da suzadi */
 
