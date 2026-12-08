@@ -198,7 +198,7 @@ static void change_priority(aquarium_t *aq, int step)
 /* Qo'lda yozilgan buyruq uchun "demo" yozuvi: vaqti noma'lum, umumiy izohlar */
 static const proc_demo_t CUSTOM_DEMO = {
     "O'z buyrug'ingiz", NULL, 0,
-    "Siz yozgan buyruq ishlayapti; akvarium uning tugashini kutyapti.",
+    "Siz yozgan buyruq ishlayapti; akvarium tugashini kutyapti.",
     "Siz yozgan buyruq akvariumning bola jarayoni sifatida ishladi."
 };
 

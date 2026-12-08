@@ -601,7 +601,7 @@ int proc_demo_list(const proc_demo_t **items)
           60, "3 jarayon CPU 0 uchun navbatda. Birini tanlab ] bosing.",
           "3 jarayon bitta yadro uchun navbatda turdi: rejalashtiruvchi CPU'ni prioritetga qarab bo'ldi." },
         { "Baliq oilasi: 5 bola jarayon, page fault pufakchalari", NULL,
-          46, "5 bola xotira olib-qaytaryapti: sariq pufaklar - page fault.",
+          46, "5 bola xotira olib-qaytaryapti (sariq pufak = page fault).",
           "Ota 5 bola yaratdi; har bola xotira olib-qaytardi: har yangi sahifa - page fault." },
         { "Ping: 5 soniya ishlaydi, keyin wait qaytish kodini oladi", "ping -n 6 127.0.0.1",
           5, "PING 127.0.0.1 ga paket yubormoqda; akvarium uni kutyapti.",
