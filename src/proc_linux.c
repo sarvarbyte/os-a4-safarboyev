@@ -511,7 +511,7 @@ int proc_demo_list(const proc_demo_t **items)
         { "Baliq oilasi: 5 bola jarayon (fork), page fault pufakchalari", NULL },
         { "Zombi: bola tugaydi, ota 30 s wait qilmaydi", NULL },
         { "Sleep: 5 soniya uxlaydi, keyin wait qaytish kodini oladi", "sleep 5" },
-        { "Xato buyruq: exec xatosini ko'rish (kod 127)", "mavjud_emas_dastur" },
+        { "Ataylab xato: yo'q dastur - exec xatosi (kod 127)", "mavjud_emas_dastur" },
     };
 
     if (dir[0] == '\0') {

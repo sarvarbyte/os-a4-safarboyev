@@ -601,7 +601,7 @@ int proc_demo_list(const proc_demo_t **items)
         { "Baliq oilasi: 5 bola jarayon, page fault pufakchalari", NULL },
         { "Ping: 5 soniya ishlaydi, keyin wait qaytish kodini oladi", "ping -n 6 127.0.0.1" },
         { "Bloknot: oynali (GUI) dastur", "notepad" },
-        { "Xato buyruq: CreateProcess xatosini ko'rish", "mavjud_emas_dastur" },
+        { "Ataylab xato: yo'q dastur - xato qanday ushlanadi", "mavjud_emas_dastur" },
     };
     char *slash;
 
