@@ -20,6 +20,10 @@ typedef struct {
     const char *menu_items[MENU_MAX];
     int         menu_count;
     int         menu_sel;      /* tanlangan qator (0 dan) */
+    /* "Natija" oynasi: ikra bolasi tugagach nima bo'lgani (show_result = 0 — yo'q) */
+    int         show_result;
+    char        result_title[RESULT_LEN];
+    char        result_text[RESULT_LINES][RESULT_LEN];
 } view_t;
 
 void render_init(int force_ascii);

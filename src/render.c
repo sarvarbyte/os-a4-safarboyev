@@ -1126,6 +1126,29 @@ static void draw_menu(const view_t *view)
     put_text(y + h - 2, x + 3, hint, w - 6, C_MUTED, C_PANEL_BG, 0);
 }
 
+/* "Natija" oynasi: ikra bolasi tugagach — jurnal ustida, pastki markazda.
+ * 1-qator: vaqt va qaytish kodi, 2-qator: demo nimani ko'rsatdi, 3-qator: wait haqida. */
+static void draw_result(const view_t *view)
+{
+    const char *hint = " Esc: yopish ";
+    int         h = RESULT_LINES + 2, w = (int)strlen(view->result_title) + 8;
+    int         y = LINES - LOG_HEIGHT - h - 1, x;
+    int         colors[RESULT_LINES] = { C_PANEL_FG, C_TITLE, C_MUTED };
+
+    for (int i = 0; i < RESULT_LINES; i++)
+        if ((int)strlen(view->result_text[i]) + 6 > w)
+            w = (int)strlen(view->result_text[i]) + 6;
+    if (w > COLS - 4)
+        w = COLS - 4;
+    x = (COLS - w) / 2;
+    draw_box(y, x, h, w, view->result_title);
+    for (int i = 0; i < RESULT_LINES; i++)
+        put_text(y + 1 + i, x + 3, view->result_text[i], w - 6, colors[i], C_PANEL_BG,
+                 i == 0 ? A_BOLD : 0);
+    put_text(y + h - 1, x + w - 2 - (int)strlen(hint), hint, (int)strlen(hint),
+             C_MUTED, C_PANEL_BG, 0);
+}
+
 /* Pastdagi so'rov oynasi (tasdiqlash yoki filtr kiritish) */
 static void draw_prompt(const char *prompt)
 {
@@ -1174,6 +1197,8 @@ void render_frame(const aquarium_t *aq, const view_t *view)
         draw_info(aq);
     if (view->show_help)
         draw_help(view);
+    if (view->show_result)
+        draw_result(view);
     if (view->menu_count > 0)
         draw_menu(view);
     if (view->prompt != NULL)

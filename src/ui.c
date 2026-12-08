@@ -193,10 +193,77 @@ static void change_priority(aquarium_t *aq, int step)
     sampler_request_now();
 }
 
+/* ------------------------- "Natija" oynasi ------------------------- */
+
+/* Qo'lda yozilgan buyruq uchun umumiy izoh (demolarda o'z izohi bor) */
+#define NOTE_CUSTOM "Siz yozgan buyruq akvariumning bola jarayoni sifatida ishladi."
+
+/* Bola k tugmasi bilan tugatilgan bo'lsa — demo izohi o'rniga */
+#define NOTE_KILLED "Siz uni k tugmasi bilan tugatdingiz: jarayon o'z ishini oxirigacha qilmadi."
+
+/* "Natija" oynasini to'ldiradi va RESULT_SHOW_SECONDS ga ko'rsatadi.
+ * line3 — ixtiyoriy (NULL bo'lsa bo'sh qator). */
+static void show_result(ui_t *ui, double now, const char *title,
+                        const char *line1, const char *line2, const char *line3)
+{
+    const char *lines[RESULT_LINES] = { line1, line2, line3 };
+
+    snprintf(ui->view.result_title, sizeof(ui->view.result_title), "%s", title);
+    for (int i = 0; i < RESULT_LINES; i++)
+        snprintf(ui->view.result_text[i], sizeof(ui->view.result_text[i]), "%s",
+                 lines[i] != NULL ? lines[i] : "");
+    ui->view.show_result = 1;
+    ui->result_until = now + RESULT_SHOW_SECONDS;
+}
+
+/* Yangi ikra bolasini jadvalga yozadi (tugaganda nomi va izohi kerak bo'ladi).
+ * Jadval to'lsa — bola baribir ishlaydi, faqat "Natija" oynasi chiqmaydi. */
+static void remember_child(ui_t *ui, int pid, const char *label, const char *note, double now)
+{
+    for (int i = 0; i < SPAWN_TRACK_MAX; i++) {
+        spawn_record_t *r = &ui->children[i];
+
+        if (r->pid == 0) {
+            r->pid = pid;
+            r->started = now;
+            r->note = note;
+            r->killed = 0;
+            snprintf(r->label, sizeof(r->label), "%.60s", label);
+            return;
+        }
+    }
+}
+
+/* Jadvaldan pid bo'yicha yozuvni topadi (yo'q bo'lsa NULL) */
+static spawn_record_t *find_child(ui_t *ui, int pid)
+{
+    for (int i = 0; i < SPAWN_TRACK_MAX; i++)
+        if (ui->children[i].pid == pid)
+            return &ui->children[i];
+    return NULL;
+}
+
+/* Qaytish kodini oddiy tilga o'giradi: 0 — muvaffaqiyat, 127 — exec xatosi, ... */
+static void describe_exit(char *buf, size_t size, int code, int by_signal, double seconds)
+{
+    if (by_signal)
+        snprintf(buf, size, "Ishladi %.1f s. Signal %d bilan o'ldirildi (15 = SIGTERM, 9 = SIGKILL).",
+                 seconds, code);
+    else if (code == 0)
+        snprintf(buf, size, "Ishladi %.1f s. Qaytish kodi 0 - muvaffaqiyatli tugadi.", seconds);
+    else if (code == SPAWN_EXEC_FAILED)
+        snprintf(buf, size, "Ishladi %.1f s. Qaytish kodi 127 - exec bajarilmadi: dastur topilmadi.",
+                 seconds);
+    else
+        snprintf(buf, size, "Ishladi %.1f s. Qaytish kodi %d - 0 emas: xato yoki majburan tugatilgan.",
+                 seconds, code);
+}
+
 /* Tasdiqlash oynasidagi javob (y/n) */
 static void handle_confirm_key(ui_t *ui, aquarium_t *aq, int ch, double now)
 {
-    fish_t tmp;
+    fish_t          tmp;
+    spawn_record_t *child = find_child(ui, ui->target_pid);   /* ikra bolasimi? */
 
     memset(&tmp, 0, sizeof(tmp));
     tmp.info.pid = ui->target_pid;
@@ -207,9 +274,12 @@ static void handle_confirm_key(ui_t *ui, aquarium_t *aq, int ch, double now)
             if (log_result(aq, proc_kill(ui->target_pid), &tmp, "tugatish signali yuborildi")) {
                 ui->kill_pid = ui->target_pid;       /* 2 s dan keyin tirikligini tekshiramiz */
                 ui->kill_sent_at = now;
+                if (child != NULL)
+                    child->killed = 1;
             }
         } else {
-            log_result(aq, proc_force_kill(ui->target_pid), &tmp, "majburan tugatildi");
+            if (log_result(aq, proc_force_kill(ui->target_pid), &tmp, "majburan tugatildi") && child != NULL)
+                child->killed = 1;
         }
         clear_prompt(ui);
     } else if (ch == 'n' || ch == 'N' || ch == 27) {
@@ -237,26 +307,33 @@ static void start_edit(ui_t *ui, ui_mode_t mode, const char *initial)
 }
 
 /* Ikra: buyruqni yangi bola jarayon sifatida ishga tushiradi. label — jurnaldagi nom
- * (menyudan bo'lsa demo nomi, qo'lda yozilgan bo'lsa buyruqning o'zi).
- * Akvarium — ota, yangi baliq uning yonida paydo bo'ladi va tanlanadi. */
-static void spawn_command(aquarium_t *aq, const char *command, const char *label)
+ * (menyudan bo'lsa demo nomi, qo'lda yozilgan bo'lsa buyruqning o'zi), note — tugagach
+ * "Natija" oynasida chiqadigan izoh. Akvarium — ota, yangi baliq uning yonida paydo
+ * bo'ladi va tanlanadi. */
+static void spawn_command(ui_t *ui, aquarium_t *aq, const char *command, const char *label,
+                          const char *note, double now)
 {
-    int pid;
+    int  pid;
+    char title[RESULT_LEN];
 
     if (command[0] == '\0')
         return;                                   /* bo'sh — bekor qilindi */
     if (proc_spawn(command, &pid) != 0) {
+        /* jarayon umuman yaratilmadi (Windows: CreateProcess xatosi) — natija darhol */
         eventlog_add(&aq->log, EV_ERROR, "%s", proc_last_error());
+        snprintf(title, sizeof(title), "Natija: %.60s", label);
+        show_result(ui, now, title, "Jarayon yaratilmadi.", proc_last_error(), note);
         return;
     }
     eventlog_add(&aq->log, EV_SPAWN, "ikra: %.40s (PID %d, ota: akvarium %d)",
                  label, pid, proc_self_pid());
+    remember_child(ui, pid, label, note, now);
     aq->selected_pid = pid;                       /* yangi baliq darhol tanlanadi */
     sampler_request_now();
 }
 
 /* Matnni tahrirlash: harflar, Backspace, Enter (qo'llash), Esc (bekor qilish) */
-static void handle_edit_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch)
+static void handle_edit_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch, double now)
 {
     size_t len = strlen(ui->edit);
     size_t max = (ui->mode == UI_FILTER) ? sizeof(cfg->filter) : sizeof(ui->edit);
@@ -267,7 +344,7 @@ static void handle_edit_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch)
             snprintf(cfg->filter, sizeof(cfg->filter), "%.*s", FILTER_LEN - 1, ui->edit);
             sampler_request_now();
         } else {
-            spawn_command(aq, ui->edit, ui->edit);
+            spawn_command(ui, aq, ui->edit, ui->edit, NOTE_CUSTOM, now);
         }
         clear_prompt(ui);
         return;
@@ -314,22 +391,26 @@ static void close_spawn_menu(ui_t *ui)
 
 /* Menyudagi tanlangan bandni bajaradi: demo — darhol ishga tushadi,
  * oxirgi band — buyruqni qo'lda yozish oynasi ochiladi */
-static void run_menu_item(ui_t *ui, aquarium_t *aq, int index)
+static void run_menu_item(ui_t *ui, aquarium_t *aq, int index, double now)
 {
     const proc_demo_t *demos;
     int                n = proc_demo_list(&demos);
     int                custom = (index == ui->view.menu_count - 1);
+    char               name[64];
 
     close_spawn_menu(ui);
     if (custom)
         start_edit(ui, UI_SPAWN, "");
-    else if (index >= 0 && index < n)
-        spawn_command(aq, demos[index].command, demos[index].title);
+    else if (index >= 0 && index < n) {
+        /* qisqa nom — sarlavhaning ":" gacha qismi ("Ping: 5 soniya ..." -> "Ping") */
+        snprintf(name, sizeof(name), "%.*s", (int)strcspn(demos[index].title, ":"), demos[index].title);
+        spawn_command(ui, aq, demos[index].command, name, demos[index].note, now);
+    }
 }
 
 /* Menyu tugmalari: strelkalar / Tab — yurish, 1..9 — to'g'ridan-to'g'ri tanlash,
  * Enter — bajarish, Esc yoki n — yopish */
-static void handle_menu_key(ui_t *ui, aquarium_t *aq, int ch)
+static void handle_menu_key(ui_t *ui, aquarium_t *aq, int ch, double now)
 {
     int count = ui->view.menu_count;
 
@@ -338,9 +419,9 @@ static void handle_menu_key(ui_t *ui, aquarium_t *aq, int ch)
     else if (ch == KEY_DOWN || ch == '\t')
         ui->view.menu_sel = (ui->view.menu_sel + 1) % count;
     else if (ch >= '1' && ch < '1' + count)
-        run_menu_item(ui, aq, ch - '1');
+        run_menu_item(ui, aq, ch - '1', now);
     else if (ch == '\n' || ch == '\r' || ch == KEY_ENTER)
-        run_menu_item(ui, aq, ui->view.menu_sel);
+        run_menu_item(ui, aq, ui->view.menu_sel, now);
     else if (ch == 27 || ch == 'n' || ch == 'q')
         close_spawn_menu(ui);
 }
@@ -401,7 +482,8 @@ static void handle_normal_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch)
         sampler_set_paused(ui->view.paused);    /* pauzada snapshot ham olinmaydi */
         break;
     case 'h': case 'H': case '?': ui->view.show_help = !ui->view.show_help; break;
-    case 27:                      ui->view.show_help = 0; ui->view.show_info = 0; break;
+    case 27:                      ui->view.show_help = 0; ui->view.show_info = 0;
+                                  ui->view.show_result = 0; break;
     default:                      break;
     }
 }
@@ -416,16 +498,32 @@ void ui_handle_key(ui_t *ui, aquarium_t *aq, config_t *cfg, int ch, double now)
     switch (ui->mode) {
     case UI_CONFIRM_KILL:
     case UI_CONFIRM_FORCE: handle_confirm_key(ui, aq, ch, now); break;
-    case UI_SPAWN_MENU:    handle_menu_key(ui, aq, ch); break;
+    case UI_SPAWN_MENU:    handle_menu_key(ui, aq, ch, now); break;
     case UI_FILTER:
-    case UI_SPAWN:         handle_edit_key(ui, aq, cfg, ch); break;
+    case UI_SPAWN:         handle_edit_key(ui, aq, cfg, ch, now); break;
     default:               handle_normal_key(ui, aq, cfg, ch); break;
     }
 }
 
+/* Tugagan ikra bolasi uchun "Natija" oynasini chiqaradi: qancha ishladi, qaytish kodi
+ * nimani bildiradi va demo nimani ko'rsatdi. Jadvalda bo'lmasa (to'lib qolgan) — jim. */
+static void show_child_result(ui_t *ui, int pid, int code, int by_signal, double now)
+{
+    spawn_record_t *r = find_child(ui, pid);
+    char            title[RESULT_LEN], how[RESULT_LEN];
+
+    if (r == NULL)
+        return;
+    snprintf(title, sizeof(title), "Natija: %.60s (PID %d)", r->label, pid);
+    describe_exit(how, sizeof(how), code, by_signal, now - r->started);
+    show_result(ui, now, title, how, r->killed ? NOTE_KILLED : r->note,
+                "Ota (akvarium) wait orqali kodni oldi - bola jarayonlar jadvalidan o'chdi.");
+    r->pid = 0;                                   /* jadvaldagi joy bo'shadi */
+}
+
 /* Ikra bolalaridan tugaganlarini "yig'ib oladi" (wait) va qaytish kodini jurnalga yozadi.
  * Ota wait qilmaguncha tugagan bola Linux'da zombi bo'lib turadi — shuning uchun har kadrda. */
-static void reap_children(aquarium_t *aq)
+static void reap_children(ui_t *ui, aquarium_t *aq, double now)
 {
     int pid, code, by_signal;
 
@@ -441,6 +539,7 @@ static void reap_children(aquarium_t *aq)
         else
             eventlog_add(&aq->log, EV_EXIT, "wait: %s (PID %d) tugadi, qaytish kodi %d",
                          name, pid, code);
+        show_child_result(ui, pid, code, by_signal, now);
     }
 }
 
@@ -452,7 +551,9 @@ void ui_tick(ui_t *ui, aquarium_t *aq, double now)
     const proc_info_t *p;
     char               text[160];
 
-    reap_children(aq);
+    reap_children(ui, aq, now);
+    if (ui->view.show_result && now > ui->result_until)
+        ui->view.show_result = 0;                 /* "Natija" oynasi o'zi yopiladi */
     if (ui->kill_pid == 0 || now - ui->kill_sent_at < KILL_CHECK_DELAY || ui->mode != UI_NORMAL)
         return;
     p = aquarium_find_proc(aq, ui->kill_pid);

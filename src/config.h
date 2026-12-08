@@ -14,6 +14,10 @@
 #define FILTER_LEN           32    /* nom filtri uzunligi */
 #define MENU_MAX             10    /* ikra menyusidagi qatorlar soni (ko'pi bilan) */
 #define EDIT_LEN             100   /* so'rov oynasida qo'lda yoziladigan matn (filtr, buyruq) */
+#define RESULT_LINES         3     /* "Natija" oynasidagi matn qatorlari */
+#define RESULT_LEN           120   /* bitta qatorning eng katta uzunligi */
+#define RESULT_SHOW_SECONDS  12.0  /* "Natija" oynasi shuncha soniyadan keyin o'zi yopiladi */
+#define SPAWN_TRACK_MAX      32    /* ikra bolalari jadvali (nomi, izohi, boshlangan vaqti) */
 
 /* ---- Animatsiya va vaqt ---- */
 #define TARGET_FPS           120   /* kadrlar soni / soniya (standart; 120 Hz ekran uchun) */

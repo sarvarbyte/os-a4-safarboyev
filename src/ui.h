@@ -17,6 +17,15 @@ typedef enum {
     UI_SPAWN            /* ikra: buyruq qo'lda kiritilmoqda */
 } ui_mode_t;
 
+/* Akvarium ishga tushirgan bola: tugaganda "Natija" oynasi uchun kerak */
+typedef struct {
+    int         pid;            /* 0 — bo'sh joy */
+    double      started;        /* ishga tushgan vaqt (soniya) */
+    char        label[64];      /* demo nomi yoki qo'lda yozilgan buyruq */
+    const char *note;           /* demo nimani ko'rsatadi (proc_demo_t.note) */
+    int         killed;         /* 1 — uni foydalanuvchi k tugmasi bilan tugatgan */
+} spawn_record_t;
+
 typedef struct {
     view_t    view;               /* render.c ga uzatiladigan holat */
     ui_mode_t mode;
@@ -27,6 +36,8 @@ typedef struct {
     int       kill_pid;
     char      prompt[160];
     char      edit[EDIT_LEN];          /* kiritilayotgan matn (filtr yoki ikra buyrug'i) */
+    spawn_record_t children[SPAWN_TRACK_MAX]; /* ikra bolalari */
+    double    result_until;       /* "Natija" oynasi shu vaqtgacha ko'rinadi */
 } ui_t;
 
 void ui_init(ui_t *ui);

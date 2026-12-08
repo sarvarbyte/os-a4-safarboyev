@@ -91,6 +91,7 @@ int    proc_reap(int *pid_out, int *exit_code, int *by_signal);
 typedef struct {
     const char *title;
     const char *command;
+    const char *note;      /* tugagach "Natija" oynasida: bu demo nimani ko'rsatdi */
 } proc_demo_t;
 
 /* Shu platformaga mos demo buyruqlar ro'yxati (tools/ yo'li dastur papkasidan

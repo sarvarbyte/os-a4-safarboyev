@@ -597,11 +597,16 @@ int proc_demo_list(const proc_demo_t **items)
     static char        dir[MAX_PATH];
     static char        poyga[SPAWN_CMD_LEN], oila[SPAWN_CMD_LEN];
     static proc_demo_t demos[] = {
-        { "Poyga: 3 jarayon bitta yadroda (keyin [ ] bilan prioritet)", NULL },
-        { "Baliq oilasi: 5 bola jarayon, page fault pufakchalari", NULL },
-        { "Ping: 5 soniya ishlaydi, keyin wait qaytish kodini oladi", "ping -n 6 127.0.0.1" },
-        { "Bloknot: oynali (GUI) dastur", "notepad" },
-        { "Ataylab xato: yo'q dastur - xato qanday ushlanadi", "mavjud_emas_dastur" },
+        { "Poyga: 3 jarayon bitta yadroda (keyin [ ] bilan prioritet)", NULL,
+          "3 jarayon bitta yadro uchun navbatda turdi: rejalashtiruvchi CPU'ni prioritetga qarab bo'ldi." },
+        { "Baliq oilasi: 5 bola jarayon, page fault pufakchalari", NULL,
+          "Ota 5 bola yaratdi; har bola xotira olib-qaytardi: har yangi sahifa - page fault." },
+        { "Ping: 5 soniya ishlaydi, keyin wait qaytish kodini oladi", "ping -n 6 127.0.0.1",
+          "Bola jarayon ishladi va o'zi tugadi; ota (akvarium) tugashini kutib, natijani oldi." },
+        { "Bloknot: oynali (GUI) dastur", "notepad",
+          "Oynali dastur ham oddiy jarayon: oyna yopilganda jarayon ham tugadi." },
+        { "Ataylab xato: yo'q dastur - xato qanday ushlanadi", "mavjud_emas_dastur",
+          "CreateProcess xato qaytardi: bunday dastur yo'q, jarayon yaratilmadi. Akvarium yiqilmadi." },
     };
     char *slash;
 

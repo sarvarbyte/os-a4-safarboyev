@@ -507,11 +507,16 @@ int proc_demo_list(const proc_demo_t **items)
     static char        dir[PATH_MAX_LEN];
     static char        poyga[SPAWN_CMD_LEN], oila[SPAWN_CMD_LEN], zombi[SPAWN_CMD_LEN];
     static proc_demo_t demos[] = {
-        { "Poyga: 3 jarayon bitta yadroda (keyin [ ] bilan prioritet)", NULL },
-        { "Baliq oilasi: 5 bola jarayon (fork), page fault pufakchalari", NULL },
-        { "Zombi: bola tugaydi, ota 30 s wait qilmaydi", NULL },
-        { "Sleep: 5 soniya uxlaydi, keyin wait qaytish kodini oladi", "sleep 5" },
-        { "Ataylab xato: yo'q dastur - exec xatosi (kod 127)", "mavjud_emas_dastur" },
+        { "Poyga: 3 jarayon bitta yadroda (keyin [ ] bilan prioritet)", NULL,
+          "3 jarayon bitta yadro uchun navbatda turdi: rejalashtiruvchi CPU'ni nice'ga qarab bo'ldi." },
+        { "Baliq oilasi: 5 bola jarayon (fork), page fault pufakchalari", NULL,
+          "Ota fork bilan 5 bola yaratdi; har bola xotira olib-qaytardi: har yangi sahifa - page fault." },
+        { "Zombi: bola tugaydi, ota 30 s wait qilmaydi", NULL,
+          "Bola tugadi, lekin ota wait qilmaguncha u zombi (Z) bo'lib jadvalda qoldi." },
+        { "Sleep: 5 soniya uxlaydi, keyin wait qaytish kodini oladi", "sleep 5",
+          "Bola 5 s uxladi (S holati) va o'zi tugadi; ota (akvarium) wait bilan kodini oldi." },
+        { "Ataylab xato: yo'q dastur - exec xatosi (kod 127)", "mavjud_emas_dastur",
+          "fork muvaffaqiyatli, lekin exec dasturni topmadi - bola 127 kodi bilan chiqdi." },
     };
 
     if (dir[0] == '\0') {
