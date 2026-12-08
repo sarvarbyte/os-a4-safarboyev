@@ -20,7 +20,7 @@ enum {
     C_WAVE1, C_WAVE2,
     C_SAND_TOP_BG, C_SAND_DEEP_BG, C_SAND_LIGHT, C_SAND_DARK, C_SAND_DOT, C_ROCK, C_SHELL,
     C_CAUSTIC,
-    C_PLANT0, C_PLANT1, C_BUBBLE,
+    C_PLANT0, C_PLANT1, C_BUBBLE, C_FAULT_BUBBLE,
     C_FAM0, C_FAM1, C_FAM2, C_FAM3, C_FAM4, C_FAM5,
     C_DIM0, C_DIM1, C_DIM2, C_DIM3, C_DIM4, C_DIM5,
     C_ICE, C_ICE_MARK, C_ZOMBIE, C_LABEL,
@@ -37,7 +37,7 @@ static const short PALETTE_256[C_COUNT] = {
     195, 117,                          /* to'lqinlar */
     137, 94, 180, 136, 223, 247, 217,  /* qum, tosh, chig'anoq */
     229,                               /* qumdagi yorug'lik jilosi (kaustika) */
-    34, 28, 153,                       /* o'tlar (2 tus), pufakcha */
+    34, 28, 153, 215,                  /* o'tlar (2 tus), pufakcha, page fault pufakchasi (sariq) */
     226, 214, 213, 154, 203, 195,      /* oilalar: sariq, to'q sariq, pushti, yashil-sariq, qizil, oq-moviy */
     178, 172, 170, 112, 167, 152,      /* orqa qatlam uchun xiraroq tuslar */
     123, 231, 248, 252,                /* muz, muz belgisi, zombi, yorliq */
@@ -55,7 +55,7 @@ static const short PALETTE_8[C_COUNT] = {
     COLOR_WHITE, COLOR_CYAN,
     COLOR_YELLOW, COLOR_YELLOW, COLOR_WHITE, COLOR_BLACK, COLOR_WHITE, COLOR_WHITE, COLOR_MAGENTA,
     COLOR_WHITE,
-    COLOR_GREEN, COLOR_GREEN, COLOR_CYAN,
+    COLOR_GREEN, COLOR_GREEN, COLOR_CYAN, COLOR_YELLOW,
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
     COLOR_YELLOW, COLOR_RED, COLOR_MAGENTA, COLOR_GREEN, COLOR_WHITE, COLOR_CYAN,
     COLOR_CYAN, COLOR_WHITE, COLOR_WHITE, COLOR_WHITE,
@@ -458,7 +458,7 @@ static void draw_bubbles(const aquarium_t *aq)
         else
             ch = L'O';
         if (x >= 0 && x < aq->width && row >= 0)
-            put_cell(aq_top + row, x, ch, C_BUBBLE, water_bg(aq, row, x),
+            put_cell(aq_top + row, x, ch, b->fault ? C_FAULT_BUBBLE : C_BUBBLE, water_bg(aq, row, x),
                      b->pop_timer >= 0.0f ? A_DIM : 0);
     }
 }
@@ -1060,9 +1060,14 @@ static void draw_info(const aquarium_t *aq)
     info_line(y + 15, ix, "Qatlam:", f->layer ? "oldingi" : "orqa", C_PANEL_FG);
     info_line(y + 16, ix, "Prioritet:", render_priority_name(f->info.priority),
               f->info.priority > 0 ? C_WARN : f->info.priority < 0 ? C_ICE : C_PANEL_FG);
+    format_kb(mem, sizeof(mem), f->info.vm_kb);
+    info_line(y + 17, ix, "Virtual:", mem, C_PANEL_FG);
+    snprintf(buf, sizeof(buf), "%.0f / s", f->info.faults_per_sec);
+    info_line(y + 18, ix, "Page fault:", buf,
+              f->info.faults_per_sec >= FAULT_BUBBLE_MIN ? C_WARN : C_PANEL_FG);
     put_text(y + INFO_HEIGHT - 3, ix, "[ ] prioritet  [n] ikra", INFO_WIDTH - 4,
              C_MUTED, C_PANEL_BG, 0);
-    put_text(y + INFO_HEIGHT - 2, ix, "[k] tugatish [s] muzlatish [c] davom", INFO_WIDTH - 4,
+    put_text(y + INFO_HEIGHT - 2, ix, "[k] tugatish [s] muzlat [c] davom", INFO_WIDTH - 4,
              C_MUTED, C_PANEL_BG, 0);
 }
 
@@ -1073,13 +1078,13 @@ static void draw_help(const view_t *view)
     static const char *keys[][2] = {
         { "<- -> / Tab", "baliq tanlash" },        { "sichqoncha", "baliqni bosib tanlash" },
         { "Enter", "ma'lumot paneli" },            { "k", "jarayonni tugatish" },
-        { "s / c", "muzlatish / davom ettirish" }, { "n", "ikra: yangi jarayon (fork+exec)" },
+        { "s / c", "muzlatish / davom ettirish" }, { "n (ikra)", "yangi jarayon (fork+exec)" },
         { "[ / ]", "prioritet: past / yuqori" },  { "u / K / o", "meniki / kernel / RSS-CPU" },
         { "/", "nom bo'yicha filtr" },             { "+ / -", "animatsiya tezligi" },
-        { "p", "pauza" },                          { "h", "shu yordam" },
-        { "q", "chiqish" },
+        { "p / h / q", "pauza / yordam / chiqish" },
         { "chuqurlik", "RAM (chapda shkala)" }, { "to'lqinlar", "CPU yuklamasi" },
         { "yashil maydon", "yangi jarayon (5 s)" },    { "qizil maydon", "tugagan jarayon" },
+        { "sariq pufak", "page fault (xotira sahifasi)" }, { "strelka", "prioritet (yorliq oxirida)" },
     };
     int rows = (int)(sizeof(keys) / sizeof(keys[0]));
     int h = rows + 5, w = 50;

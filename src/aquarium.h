@@ -27,6 +27,7 @@ typedef struct {
     float speed;
     float phase;       /* chapga-o'ngga tebranish fazasi */
     float pop_timer;   /* < 0 — ko'tarilmoqda, >= 0 — yorilmoqda */
+    int   fault;       /* 1 — page fault pufakchasi (baliq og'zidan, sariq) */
 } bubble_t;
 
 /* Qumdan o'sib chiqqan, tebranib turuvchi suv o'ti */

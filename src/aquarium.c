@@ -553,8 +553,8 @@ fish_t *aquarium_find_fish(aquarium_t *aq, int pid)
 
 /* ---------------------------- Animatsiya ---------------------------- */
 
-/* Yangi pufakcha qo'shadi (joy bo'lsa) */
-static void spawn_bubble(aquarium_t *aq, float x, float y)
+/* Yangi pufakcha qo'shadi (joy bo'lsa); fault = 1 — page fault pufakchasi */
+static void spawn_bubble(aquarium_t *aq, float x, float y, int fault)
 {
     bubble_t *b;
 
@@ -567,6 +567,7 @@ static void spawn_bubble(aquarium_t *aq, float x, float y)
     b->speed = rand_range(BUBBLE_RISE_SPEED * 0.7f, BUBBLE_RISE_SPEED * 1.3f);
     b->phase = rand_range(0.0f, 6.28f);
     b->pop_timer = -1.0f;
+    b->fault = fault;
 }
 
 /* Pufakchalarni ko'taradi, yuzada yoradi, tugaganlarini o'chiradi */
@@ -579,7 +580,7 @@ static void update_bubbles(aquarium_t *aq, float dt)
     if (aq->bubble_timer <= 0.0f) {
         /* Pastdan tasodifiy joyda yangi pufakcha */
         spawn_bubble(aq, rand_range(0.0f, (float)aq->width - 1.0f),
-                     (float)(aq->height - SAND_ROWS - 1));
+                     (float)(aq->height - SAND_ROWS - 1), 0);
         aq->bubble_timer = rand_range(BUBBLE_SPAWN_TIME * 0.5f, BUBBLE_SPAWN_TIME * 1.5f);
     }
     for (int i = 0; i < aq->bubble_count; i++) {
@@ -614,7 +615,33 @@ static void spawn_trails(aquarium_t *aq, float dt)
 
         /* Iz faqat akvarium ichida va bufer to'lib qolmasligi uchun yarmigacha */
         if (f->mode == FISH_ENTERING && aq->bubble_count < MAX_BUBBLES / 2)
-            spawn_bubble(aq, tail_x, f->y + fish_height(f) / 2);
+            spawn_bubble(aq, tail_x, f->y + fish_height(f) / 2, 0);
+    }
+}
+
+/* Page fault pufakchalari: jarayon xotirada yo'q sahifaga murojaat qilsa (page fault),
+ * kernel sahifani yuklaydi — baliq og'zidan sariq pufak chiqadi. Pufaklar soni
+ * logarifmik: 100/s → 1 ta, 1000/s → 2 ta, 10 000/s → 3 ta pufak sekundiga. */
+static void spawn_fault_bubbles(aquarium_t *aq, float dt)
+{
+    for (int i = 0; i < aq->fish_count; i++) {
+        fish_t *f = &aq->fish[i];
+        double  rate = f->info.faults_per_sec;
+        float   per_sec, mouth_x;
+
+        if (f->mode != FISH_SWIMMING || rate < FAULT_BUBBLE_MIN) {
+            f->fault_timer = 0.0f;
+            continue;
+        }
+        per_sec = (float)log10(rate / FAULT_BUBBLE_MIN) + 1.0f;
+        if (per_sec > FAULT_BUBBLE_MAX)
+            per_sec = FAULT_BUBBLE_MAX;
+        f->fault_timer += per_sec * dt;
+        if (f->fault_timer < 1.0f)
+            continue;
+        f->fault_timer -= 1.0f;
+        mouth_x = f->dir > 0 ? f->x + fish_width(f) : f->x - 1.0f;   /* boshi oldida */
+        spawn_bubble(aq, mouth_x, f->y + (fish_height(f) - 1) / 2.0f, 1);
     }
 }
 
@@ -707,6 +734,7 @@ void aquarium_update(aquarium_t *aq, float dt)
     for (int i = 0; i < aq->fish_count; i++)
         fish_update(&aq->fish[i], dt, &area);
     spawn_trails(aq, dt);
+    spawn_fault_bubbles(aq, dt);
     update_bubbles(aq, dt);
     remove_gone_fish(aq);
 }

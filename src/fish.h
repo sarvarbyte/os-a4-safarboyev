@@ -54,6 +54,7 @@ typedef struct {
     float new_timer;         /* > 0 — yangi jarayon belgisi qolgan vaqt (faqat ekranda sanaladi) */
     int   was_new;           /* 1 — yangi jarayon bo'lib kirgan (tirik ekan ekranda qoladi) */
     int   catching_up;       /* 1 — to'dasidan uzoqda, unga yetib olish uchun tezroq suzmoqda */
+    float fault_timer;       /* page fault pufakchasi uchun yig'ilgan "ulush" (>= 1 — pufak chiqadi) */
 
     /* So'nggi HIST_LEN snapshot tarixi (ma'lumot panelidagi grafik uchun), eskisi boshida */
     float         cpu_hist[HIST_LEN];

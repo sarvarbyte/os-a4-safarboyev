@@ -25,10 +25,11 @@
 #define PATH_LEN         64
 #define LINE_LEN         512
 
-/* Oldingi snapshot'dagi bitta jarayonning CPU vaqti (tick'larda) */
+/* Oldingi snapshot'dagi bitta jarayonning hisoblagichlari (CPU% va page fault/s uchun) */
 typedef struct {
     int                pid;
     unsigned long long ticks;   /* utime + stime */
+    unsigned long long faults;  /* minflt + majflt — boshidan beri jami page fault'lar */
 } cpu_sample_t;
 
 typedef struct {
@@ -42,6 +43,7 @@ static int                cpu_count = 1;
 static long               page_kb = 4;        /* bitta xotira sahifasi, KB */
 static cpu_table_t        prev_cpu;
 static unsigned long long prev_total = 0;     /* oldingi /proc/stat yig'indisi */
+static double             prev_time = 0.0;    /* oldingi snapshot vaqti (monoton soat), s */
 
 /* Xato matnini printf formatida yozib qo'yadi */
 static void set_error(const char *fmt, ...)
@@ -77,8 +79,8 @@ static int is_number(const char *s)
     return 1;
 }
 
-/* CPU jadvaliga yozuv qo'shadi; 0 = OK */
-static int cpu_table_push(cpu_table_t *t, int pid, unsigned long long ticks)
+/* Hisoblagichlar jadvaliga yozuv qo'shadi; 0 = OK */
+static int cpu_table_push(cpu_table_t *t, const cpu_sample_t *sample)
 {
     if (t->count == t->capacity) {
         int           new_cap = t->capacity ? t->capacity * 2 : LIST_START_CAP;
@@ -89,22 +91,17 @@ static int cpu_table_push(cpu_table_t *t, int pid, unsigned long long ticks)
         t->items = bigger;
         t->capacity = new_cap;
     }
-    t->items[t->count].pid = pid;
-    t->items[t->count].ticks = ticks;
-    t->count++;
+    t->items[t->count++] = *sample;
     return 0;
 }
 
-/* Oldingi snapshot'dagi tick'larni topadi; topilsa 1 qaytaradi */
-static int cpu_table_find(const cpu_table_t *t, int pid, unsigned long long *ticks)
+/* Oldingi snapshot'dagi yozuvni topadi; topilmasa NULL */
+static const cpu_sample_t *cpu_table_find(const cpu_table_t *t, int pid)
 {
-    for (int i = 0; i < t->count; i++) {
-        if (t->items[i].pid == pid) {
-            *ticks = t->items[i].ticks;
-            return 1;
-        }
-    }
-    return 0;
+    for (int i = 0; i < t->count; i++)
+        if (t->items[i].pid == pid)
+            return &t->items[i];
+    return NULL;
 }
 
 /* Ro'yxatga bo'sh joy ajratib, unga ko'rsatkich qaytaradi */
@@ -140,6 +137,7 @@ void proc_shutdown(void)
     free(prev_cpu.items);
     memset(&prev_cpu, 0, sizeof(prev_cpu));
     prev_total = 0;
+    prev_time = 0.0;
 }
 
 /* /proc/stat birinchi "cpu" qatori — hamma yadrolarning umumiy vaqti (tick) */
@@ -186,14 +184,15 @@ static int level_from_nice(int nice)
 }
 
 /* /proc/PID/stat — kernel har bir jarayon uchun yaratadigan virtual fayl.
- * Undan holat, PPID, CPU vaqti va thread'lar sonini o'qiydi; 0 = OK */
-static int read_stat_file(proc_info_t *info, unsigned long long *ticks)
+ * Undan holat, PPID, page fault'lar, CPU vaqti, nice, thread'lar va virtual
+ * xotira hajmini o'qiydi; sample — keyingi snapshot uchun hisoblagichlar. 0 = OK */
+static int read_stat_file(proc_info_t *info, cpu_sample_t *sample)
 {
     char          path[PATH_LEN];
     char          line[LINE_LEN];
     char         *after_name;
     char          state_char;
-    unsigned long utime = 0, stime = 0;
+    unsigned long minflt = 0, majflt = 0, utime = 0, stime = 0, vsize = 0;
     long          nice = 0, threads = 0;
 
     snprintf(path, sizeof(path), "/proc/%d/stat", info->pid);
@@ -206,16 +205,21 @@ static int read_stat_file(proc_info_t *info, unsigned long long *ticks)
     if (after_name == NULL)
         return -1;
 
-    /* 3-maydon holat, 4 — ppid, 14 — utime, 15 — stime, 19 — nice, 20 — num_threads */
+    /* Maydonlar: 3 holat, 4 ppid, 10 minflt (kichik page fault — sahifa xotirada bor edi),
+     * 12 majflt (katta page fault — sahifa diskdan o'qildi), 14 utime, 15 stime,
+     * 19 nice, 20 num_threads, 23 vsize (virtual xotira, bayt) */
     if (sscanf(after_name + 2,
-               "%c %d %*d %*d %*d %*d %*u %*u %*u %*u %*u %lu %lu %*d %*d %*d %ld %ld",
-               &state_char, &info->ppid, &utime, &stime, &nice, &threads) != 6)
+               "%c %d %*d %*d %*d %*d %*u %lu %*u %lu %*u %lu %lu %*d %*d %*d %ld %ld %*d %*llu %lu",
+               &state_char, &info->ppid, &minflt, &majflt, &utime, &stime,
+               &nice, &threads, &vsize) != 9)
         return -1;
 
-    info->state   = state_from_char(state_char);
-    info->threads = (int)threads;
+    info->state    = state_from_char(state_char);
+    info->threads  = (int)threads;
     info->priority = level_from_nice((int)nice);
-    *ticks = (unsigned long long)utime + stime;
+    info->vm_kb    = vsize / 1024;
+    sample->ticks  = (unsigned long long)utime + stime;
+    sample->faults = (unsigned long long)minflt + majflt;
     return 0;
 }
 
@@ -245,41 +249,49 @@ static void read_extra_files(proc_info_t *info)
         info->is_mine = (st.st_uid == getuid());
 }
 
-/* CPU foizi: (Δ jarayon tick / Δ umumiy tick) × 100 × ncpu, 100 bilan cheklangan */
-static double compute_cpu_percent(int pid, unsigned long long ticks,
-                                  unsigned long long total_delta)
+/* Ikki snapshot orasidagi farqdan:
+ *   CPU% = (Δ jarayon tick / Δ umumiy tick) × 100 × ncpu, 100 bilan cheklangan;
+ *   page fault/s = Δ fault'lar / o'tgan soniyalar. */
+static void compute_rates(proc_info_t *info, const cpu_sample_t *now,
+                          unsigned long long total_delta, double seconds)
 {
-    unsigned long long prev;
-    double             percent;
+    const cpu_sample_t *prev = cpu_table_find(&prev_cpu, info->pid);
+    double              percent;
 
-    if (total_delta == 0 || !cpu_table_find(&prev_cpu, pid, &prev) || ticks < prev)
-        return 0.0;
-    percent = (double)(ticks - prev) / (double)total_delta * 100.0 * cpu_count;
-    return percent > 100.0 ? 100.0 : percent;
+    if (prev == NULL)
+        return;                                   /* birinchi snapshot — ikkalasi 0 */
+    if (total_delta > 0 && now->ticks >= prev->ticks) {
+        percent = (double)(now->ticks - prev->ticks) / (double)total_delta * 100.0 * cpu_count;
+        info->cpu_percent = percent > 100.0 ? 100.0 : percent;
+    }
+    if (seconds > 0.0 && now->faults >= prev->faults)
+        info->faults_per_sec = (double)(now->faults - prev->faults) / seconds;
 }
 
 /* Bitta jarayonni o'qib ro'yxatga qo'shadi.
  * Qaytaradi: 0 = OK, 1 = jarayon o'qish paytida yo'qoldi (xato emas), -1 = xotira yetmadi */
 static int add_process(proc_list_t *out, cpu_table_t *now_cpu, int pid,
-                       unsigned long long total_delta)
+                       unsigned long long total_delta, double seconds)
 {
-    proc_info_t        info;
-    unsigned long long ticks;
-    proc_info_t       *slot;
+    proc_info_t   info;
+    cpu_sample_t  sample;
+    proc_info_t  *slot;
 
     memset(&info, 0, sizeof(info));
+    memset(&sample, 0, sizeof(sample));
     info.pid = pid;
-    if (read_stat_file(&info, &ticks) != 0)
+    sample.pid = pid;
+    if (read_stat_file(&info, &sample) != 0)
         return 1;
     read_extra_files(&info);
-    info.is_kernel   = (info.pid == 2 || info.ppid == 2);   /* kthreadd va uning bolalari */
-    info.cpu_percent = compute_cpu_percent(pid, ticks, total_delta);
+    info.is_kernel = (info.pid == 2 || info.ppid == 2);   /* kthreadd va uning bolalari */
+    compute_rates(&info, &sample, total_delta, seconds);
 
     slot = proc_list_add(out);
     if (slot == NULL)
         return -1;
     *slot = info;
-    return cpu_table_push(now_cpu, pid, ticks);
+    return cpu_table_push(now_cpu, &sample);
 }
 
 /* Hamma jarayonlarni /proc dan o'qiydi; 0 = OK */
@@ -290,6 +302,8 @@ int proc_snapshot(proc_list_t *out)
     cpu_table_t        now_cpu = { NULL, 0, 0 };
     unsigned long long total = read_total_cpu_ticks();
     unsigned long long total_delta = (prev_total && total > prev_total) ? total - prev_total : 0;
+    double             now = proc_monotonic_time();
+    double             seconds = prev_time > 0.0 ? now - prev_time : 0.0;
     int                status = 0;
 
     memset(out, 0, sizeof(*out));
@@ -302,7 +316,7 @@ int proc_snapshot(proc_list_t *out)
     while ((ent = readdir(dir)) != NULL) {
         if (!is_number(ent->d_name))
             continue;
-        if (add_process(out, &now_cpu, atoi(ent->d_name), total_delta) < 0) {
+        if (add_process(out, &now_cpu, atoi(ent->d_name), total_delta, seconds) < 0) {
             set_error("Xotira yetmadi");
             status = -1;
             break;
@@ -313,6 +327,7 @@ int proc_snapshot(proc_list_t *out)
     free(prev_cpu.items);
     prev_cpu = now_cpu;
     prev_total = total;
+    prev_time = now;
 
     if (status != 0)
         proc_list_free(out);

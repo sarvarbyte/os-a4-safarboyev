@@ -93,10 +93,12 @@ Makefile maqsadlari: `make`, `make tools`, `make run`, `make list` (`./akvarium 
 `--list` rejimi akvariumsiz, ma'lumot qayerdan kelayotganini tekshirish uchun. CPU% to'g'ri chiqishi uchun 0.5 s oraliqda ikkita snapshot olinadi:
 
 ```
-    PID    PPID HOLAT   RSS(MB)   CPU%   THR  NOM
-  17240   28212     S       4.0    0.0     2  baliq_tugish
-  23472   17240     R     203.6   15.4     2  baliq_tugish
+    PID    PPID HOLAT   RSS(MB)  VIRT(MB)   CPU%     PF/s  PRI   THR  NOM
+   9208   15320     S       4.0       0.6    0.0        0   +0     2  baliq_tugish
+  18520    9208     R     203.6     200.9   24.7     2028   +0     2  baliq_tugish
 ```
+
+`VIRT` — virtual xotira (Linux: VSZ, Windows: commit), `PF/s` — soniyadagi page fault'lar, `PRI` — prioritet darajasi (-2 .. +2).
 
 ## Boshqaruv tugmalari
 
@@ -141,6 +143,8 @@ Makefile maqsadlari: `make`, `make tools`, `make run`, `make list` (`./akvarium 
 | **To'lqinlar** | butun tizim CPU yuklamasi: tinch → mayda to'lqin; yuklansa → tez va ko'pikli (`≈`) |
 | **Yashil maydon** + miltillovchi baliq + `★ nom` | yangi jarayon (`fork`/`exec`): 5 s davomida, kichik bo'lsa ham ko'rsatiladi |
 | **Qizil maydon** + ag'darilgan baliq (ko'zi `x`) + `× nom` | jarayon tugadi: yuzaga qalqib chiqib yo'qolguncha |
+| **Sariq pufakchalar** baliq og'zidan | page fault: jarayon xotirada yo'q sahifaga murojaat qildi (≥ 100 ta/s; qancha ko'p bo'lsa, shuncha tez-tez) |
+| `⇈ ↑ ↓ ⇊` yorliq oxirida | prioritet: eng yuqori, yuqori, past, eng past (oddiyda belgi yo'q) |
 | Jurnal: `+` / `−` / `↯` / `!` | yangi / tugadi / signal yuborildi / xato |
 
 ## Arxitektura
@@ -195,6 +199,7 @@ Umumiy qatlam platformani bilmaydi: unda bitta ham `#ifdef _WIN32` yo'q. Platfor
 | Jarayon holatlari (R, S, T, Z) | `proc_linux.c: state_from_char`, `fish.c` (muz, skelet), `render.c: state_name` |
 | `/proc` virtual fayl tizimi | `proc_linux.c`: `/proc/PID/stat`, `comm`, `statm`, `/proc/stat`, `/proc/meminfo` |
 | Rezident xotira (RSS / Working Set) | `proc_linux.c: read_extra_files`, `proc_windows.c: read_process_details` |
+| Virtual xotira va page fault'lar (demand paging) | `proc_linux.c: read_stat_file` (`minflt`, `majflt`, `vsize`), `proc_windows.c: read_process_details` (`PageFaultCount`, `PagefileUsage`), `compute_rates`, `aquarium.c: spawn_fault_bubbles`, `tools/baliq_tugish.c: churn_pages` (`mmap`/`munmap`, `VirtualAlloc`/`VirtualFree`) |
 | CPU vaqti va CPU% | `compute_cpu_percent` (ikkala platformada): ikki snapshot orasidagi farq |
 | Signallar: SIGTERM, SIGKILL, SIGSTOP, SIGCONT | `proc_linux.c: send_signal`, `proc_kill`, `proc_force_kill`, `proc_suspend`, `proc_resume` |
 | Foydalanuvchi va huquqlar (UID / SID, EPERM) | `proc_linux.c` (`st_uid == getuid()`), `proc_windows.c: read_token_user`, `ui.c: log_result` |
@@ -211,6 +216,7 @@ Umumiy qatlam platformani bilmaydi: unda bitta ham `#ifdef _WIN32` yo'q. Platfor
 |---|---|---|
 | Jarayonlar ro'yxati | `/proc` ichidagi raqamli papkalar (`opendir`) | `CreateToolhelp32Snapshot` + `Process32First/Next` |
 | Xotira | `/proc/PID/statm` (RSS sahifalarda) | `GetProcessMemoryInfo` → `WorkingSetSize` |
+| Virtual xotira, page fault | `/proc/PID/stat`: `vsize`, `minflt` + `majflt` (kichik va katta) | `PagefileUsage` (commit), `PageFaultCount` (soft + hard birga) |
 | CPU vaqti | `/proc/PID/stat` (utime + stime, tick) | `GetProcessTimes` (kernel + user, 100 ns) |
 | Egasi | `/proc/PID` papkasining `st_uid` | Access token → `TokenUser` SID |
 | Tugatish | `kill(pid, SIGTERM)`, keyin kerak bo'lsa `SIGKILL` | `TerminateProcess` (darhol, majburiy) |
@@ -227,10 +233,10 @@ Umumiy qatlam platformani bilmaydi: unda bitta ham `#ifdef _WIN32` yo'q. Platfor
 1. **Windows Terminal**'da `akvarium.exe` ni oching. Intro chiqadi, keyin baliqlar suzib kiradi. Status qatorida jarayonlar soni, CPU va RAM ko'rinadi.
 2. `h` bosing. Yordam oynasida tugmalar va **o'lchangan FPS (≈120)** ko'rinadi. 60 Hz ekranda (proyektor) `--fps 60` bilan ishga tushiring.
 3. Brauzer yoki Telegram'ni oching. 1–2 soniyada yangi baliqlar suzib kiradi va jurnalga `+ yangi: ...` yoziladi. Yopilganda baliqlar ag'darilib yuzaga chiqadi (`− tugadi: ...`).
-4. Boshqa terminalda `tools\baliq_tugish.exe 5` ni ishga tushiring. Bir xil rangli 5 ta har xil kattalikdagi baliq paydo bo'ladi. CPU'si yuqorilari tezroq suzadi, keyin birin-ketin tugaydi. Shu yerda `fork()` va `CreateProcess()` farqini tushuntiring.
+4. Boshqa terminalda `tools\baliq_tugish.exe 5` ni ishga tushiring. Bir xil rangli 5 ta har xil kattalikdagi baliq paydo bo'ladi. CPU'si yuqorilari tezroq suzadi, keyin birin-ketin tugaydi. Shu yerda `fork()` va `CreateProcess()` farqini tushuntiring. Baliqlar og'zidan **sariq pufakchalar** chiqadi: har bola har 0.5 s da 4 MB yangi xotira olib unga yozadi — page fault (demand paging), panelda `Page fault: ~2000 / s`.
 5. **Ikra:** `n` bosib `ping -n 5 127.0.0.1` (Linux: `sleep 5`) yozing. Akvarium o'zi bola jarayon yaratadi: yangi baliq `★` bilan paydo bo'ladi, otasi (akvarium) bilan nuqtali chiziq bog'lanadi. Tugaganda jurnalda `wait: ... qaytish kodi 0`. Noto'g'ri buyruq yozib, xato qanday ushlanishini ko'rsating.
 6. **Rejalashtiruvchi:** boshqa terminalda `tools\poyga.exe 3`. Uchta jarayon bitta yadro uchun poyga qiladi: baliqlar bir xil tezlikda suzadi (har biri ~33% CPU). `/poyga` bilan filtrlab bittasini tanlang va `]` ni ikki marta bosing: uning CPU'si ~99% ga chiqib, baliq uchib ketadi, qolganlari deyarli to'xtaydi (`⇈` belgisi). `[` bilan pasaytirsangiz, aksincha. Linux'da oshirish root talab qiladi (`Ruxsat yo'q` chiqadi), lekin qolganlarini pasaytirish ishlaydi.
-7. `/` bilan `baliq` deb filtrlang, `Tab` bilan baliqni tanlang, `Enter` bilan panelni oching (PID, PPID, oila boshi, RAM/CPU progress-barlari).
+7. `/` bilan `baliq` deb filtrlang, `Tab` bilan baliqni tanlang, `Enter` bilan panelni oching (PID, PPID, oila boshi, RAM/CPU progress-barlari, prioritet, virtual xotira, page fault/s).
 8. `s` bosing: baliq muzlaydi (`*`). Task Manager'da (yoki Linux'da `ps -o stat`) jarayon to'xtagani ko'rinadi. `c` bosing: davom etadi.
 9. `k` → `y` bosing: jarayon tugaydi. Akvariumning o'zini tanlab `k` bosing: **rad etiladi**.
 10. **WSL (Linux)**'da: `./akvarium` va boshqa terminalda `./tools/zombi`. Skelet-baliq paydo bo'ladi, 30 s dan keyin yo'qoladi. `ps -o pid,stat,comm` da `Z` holati ko'rinadi.

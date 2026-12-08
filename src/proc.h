@@ -27,6 +27,8 @@ typedef struct {
     int           is_mine;      /* joriy foydalanuvchiga tegishlimi */
     int           is_kernel;    /* Linux: kernel thread (ppid==2 yoki pid==2) */
     int           priority;     /* rejalashtiruvchi prioriteti: PRIO_MIN..PRIO_MAX, 0 — oddiy */
+    unsigned long vm_kb;        /* virtual xotira, KB (Linux: VSZ; Windows: commit — ajratilgan private xotira) */
+    double        faults_per_sec; /* page fault'lar soni / soniya (ikki snapshot orasida; birinchisida 0) */
 } proc_info_t;
 
 /* Prioritet darajalari — ikkala platforma uchun umumiy shkala.

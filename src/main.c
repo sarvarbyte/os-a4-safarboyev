@@ -166,15 +166,18 @@ static int run_list_mode(const config_t *cfg)
     }
 
     qsort(list.items, list.count, sizeof(proc_info_t), compare_by_pid);
-    printf("%7s %7s %5s %9s %6s %5s  %s\n", "PID", "PPID", "HOLAT", "RSS(MB)", "CPU%", "THR", "NOM");
+    printf("%7s %7s %5s %9s %9s %6s %8s %4s %5s  %s\n", "PID", "PPID", "HOLAT", "RSS(MB)",
+           "VIRT(MB)", "CPU%", "PF/s", "PRI", "THR", "NOM");
     for (int i = 0; i < list.count; i++) {
         const proc_info_t *p = &list.items[i];
 
         cpu_sum += p->cpu_percent;
         if (cfg->only_mine && !p->is_mine)
             continue;
-        printf("%7d %7d %5c %9.1f %6.1f %5d  %s\n", p->pid, p->ppid, state_letter(p->state),
-               p->rss_kb / 1024.0, p->cpu_percent, p->threads, p->name);
+        /* PF/s — soniyadagi page fault'lar, PRI — prioritet darajasi (-2..+2) */
+        printf("%7d %7d %5c %9.1f %9.1f %6.1f %8.0f %+4d %5d  %s\n", p->pid, p->ppid,
+               state_letter(p->state), p->rss_kb / 1024.0, p->vm_kb / 1024.0, p->cpu_percent,
+               p->faults_per_sec, p->priority, p->threads, p->name);
         shown++;
     }
     print_list_footer(shown, list.count, cpu_sum);

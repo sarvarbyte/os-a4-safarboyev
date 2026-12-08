@@ -23,10 +23,11 @@
 #define LIST_START_CAP   256     /* ro'yxatning boshlang'ich sig'imi */
 #define MAX_SPAWNED      32      /* ikra: bir vaqtda kuzatiladigan bolalar */
 
-/* Oldingi snapshot'dagi bitta jarayonning CPU vaqti (CPU% hisoblash uchun) */
+/* Oldingi snapshot'dagi bitta jarayonning hisoblagichlari (CPU% va page fault/s uchun) */
 typedef struct {
     int                pid;
     unsigned long long cpu_time;   /* kernel + user vaqt, 100 ns birlikda */
+    unsigned long long faults;     /* PageFaultCount — boshidan beri jami page fault'lar */
 } cpu_sample_t;
 
 /* Kengayadigan CPU vaqtlari jadvali */
@@ -145,8 +146,8 @@ static void mark_stopped(int pid, int stopped)
     pthread_mutex_unlock(&stopped_lock);
 }
 
-/* CPU jadvaliga yangi yozuv qo'shadi; 0 = OK */
-static int cpu_table_push(cpu_table_t *t, int pid, unsigned long long cpu_time)
+/* Hisoblagichlar jadvaliga yangi yozuv qo'shadi; 0 = OK */
+static int cpu_table_push(cpu_table_t *t, const cpu_sample_t *sample)
 {
     if (t->count == t->capacity) {
         int           new_cap = t->capacity ? t->capacity * 2 : LIST_START_CAP;
@@ -157,22 +158,17 @@ static int cpu_table_push(cpu_table_t *t, int pid, unsigned long long cpu_time)
         t->items = bigger;
         t->capacity = new_cap;
     }
-    t->items[t->count].pid = pid;
-    t->items[t->count].cpu_time = cpu_time;
-    t->count++;
+    t->items[t->count++] = *sample;
     return 0;
 }
 
-/* Oldingi snapshot'dagi CPU vaqtini topadi; topilmasa 0 qaytaradi */
-static int cpu_table_find(const cpu_table_t *t, int pid, unsigned long long *cpu_time)
+/* Oldingi snapshot'dagi yozuvni topadi; topilmasa NULL */
+static const cpu_sample_t *cpu_table_find(const cpu_table_t *t, int pid)
 {
-    for (int i = 0; i < t->count; i++) {
-        if (t->items[i].pid == pid) {
-            *cpu_time = t->items[i].cpu_time;
-            return 1;
-        }
-    }
-    return 0;
+    for (int i = 0; i < t->count; i++)
+        if (t->items[i].pid == pid)
+            return &t->items[i];
+    return NULL;
 }
 
 /* Jarayonlar ro'yxatiga bo'sh joy ajratib, unga ko'rsatkich qaytaradi */
@@ -244,29 +240,35 @@ static int level_from_class(DWORD cls)
     return 0;
 }
 
-/* Bitta jarayonning RSS, CPU vaqti va egasini o'qiydi.
+/* Bitta jarayonning RSS, virtual xotira, CPU vaqti, page fault'lar, egasi va
+ * prioritetini o'qiydi. sample — keyingi snapshot uchun hisoblagichlar.
  * Ruxsat bo'lmasa (masalan tizim jarayonlari) qiymatlar 0 bo'lib qoladi — bu xato emas. */
-static void read_process_details(proc_info_t *info, unsigned long long *cpu_time)
+static void read_process_details(proc_info_t *info, cpu_sample_t *sample)
 {
     HANDLE                     h;
     PROCESS_MEMORY_COUNTERS    mem;
     FILETIME                   created, exited, kernel, user;
     token_user_buf_t           owner;
 
-    *cpu_time = 0;
     h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_VM_READ, FALSE, (DWORD)info->pid);
     if (h == NULL)
         h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)info->pid);
     if (h == NULL)
         return;
 
-    /* Working set — jarayonning hozir fizik xotirada turgan sahifalari (Linux'dagi RSS) */
-    if (GetProcessMemoryInfo(h, &mem, sizeof(mem)))
+    if (GetProcessMemoryInfo(h, &mem, sizeof(mem))) {
+        /* Working set — jarayonning hozir fizik xotirada turgan sahifalari (Linux'dagi RSS) */
         info->rss_kb = (unsigned long)(mem.WorkingSetSize / 1024);
+        /* Commit (PagefileUsage) — jarayon ajratib olgan private virtual xotira;
+         * uning faqat bir qismi fizik xotirada (working set) turadi */
+        info->vm_kb = (unsigned long)(mem.PagefileUsage / 1024);
+        /* Page fault — jarayon xotirada yo'q sahifaga murojaat qildi, kernel uni yukladi */
+        sample->faults = mem.PageFaultCount;
+    }
 
     /* Kernel + user rejimda sarflangan CPU vaqti */
     if (GetProcessTimes(h, &created, &exited, &kernel, &user))
-        *cpu_time = filetime_to_u64(kernel) + filetime_to_u64(user);
+        sample->cpu_time = filetime_to_u64(kernel) + filetime_to_u64(user);
 
     if (my_sid_ok && read_token_user(h, &owner) == 0)
         info->is_mine = EqualSid(owner.user.User.Sid, my_sid) ? 1 : 0;
@@ -290,25 +292,30 @@ static void copy_process_name(char *dst, size_t size, const char *exe_name)
         dst[len - 4] = '\0';
 }
 
-/* Ikki snapshot orasidagi farqdan CPU foizini hisoblaydi (bitta yadroga nisbatan, 0..100) */
-static double compute_cpu_percent(int pid, unsigned long long cpu_time,
-                                  unsigned long long wall_delta)
+/* Ikki snapshot orasidagi farqdan CPU foizini (bitta yadroga nisbatan, 0..100) va
+ * soniyadagi page fault'lar sonini hisoblaydi. wall_delta — 100 ns birlikda. */
+static void compute_rates(proc_info_t *info, const cpu_sample_t *now,
+                          unsigned long long wall_delta)
 {
-    unsigned long long prev;
-    double             percent;
+    const cpu_sample_t *prev = cpu_table_find(&prev_cpu, info->pid);
+    double              percent;
 
-    if (wall_delta == 0 || !cpu_table_find(&prev_cpu, pid, &prev) || cpu_time < prev)
-        return 0.0;
-    percent = (double)(cpu_time - prev) * 100.0 / (double)wall_delta;
-    return percent > 100.0 ? 100.0 : percent;
+    if (wall_delta == 0 || prev == NULL)
+        return;                                   /* birinchi snapshot — ikkalasi 0 */
+    if (now->cpu_time >= prev->cpu_time) {
+        percent = (double)(now->cpu_time - prev->cpu_time) * 100.0 / (double)wall_delta;
+        info->cpu_percent = percent > 100.0 ? 100.0 : percent;
+    }
+    if (now->faults >= prev->faults)
+        info->faults_per_sec = (double)(now->faults - prev->faults) / ((double)wall_delta / 1e7);
 }
 
 /* ToolHelp32 yozuvidan bitta proc_info_t to'ldiradi; 0 = OK */
 static int add_process(proc_list_t *out, cpu_table_t *now_cpu,
                        const PROCESSENTRY32 *entry, unsigned long long wall_delta)
 {
-    proc_info_t       *info = proc_list_add(out);
-    unsigned long long cpu_time;
+    proc_info_t  *info = proc_list_add(out);
+    cpu_sample_t  sample;
 
     if (info == NULL)
         return -1;
@@ -319,8 +326,10 @@ static int add_process(proc_list_t *out, cpu_table_t *now_cpu,
     /* PID 0 (System Idle) va PID 4 (System) — Windows yadrosi jarayonlari */
     info->is_kernel = (info->pid == 0 || info->pid == 4);
 
-    read_process_details(info, &cpu_time);
-    info->cpu_percent = compute_cpu_percent(info->pid, cpu_time, wall_delta);
+    memset(&sample, 0, sizeof(sample));
+    sample.pid = info->pid;
+    read_process_details(info, &sample);
+    compute_rates(info, &sample, wall_delta);
 
     /* Windows'da zombi yo'q: holat faqat bizning ro'yxat va CPU'dan aniqlanadi */
     if (is_stopped(info->pid))
@@ -328,7 +337,7 @@ static int add_process(proc_list_t *out, cpu_table_t *now_cpu,
     else
         info->state = info->cpu_percent > 0.0 ? PS_RUNNING : PS_SLEEPING;
 
-    return cpu_table_push(now_cpu, info->pid, cpu_time);
+    return cpu_table_push(now_cpu, &sample);
 }
 
 /* Hozirgi vaqtni 100 ns birlikda qaytaradi (GetProcessTimes bilan bir xil birlik) */

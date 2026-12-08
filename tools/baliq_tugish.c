@@ -5,6 +5,8 @@
  *   Linux:   fork()  — ota jarayonning nusxasi yaratiladi, keyin waitpid() bilan kutiladi.
  *   Windows: CreateProcess() — fork yo'q, shuning uchun dastur o'zini "--child" argumenti
  *            bilan qayta ishga tushiradi, keyin WaitForMultipleObjects() bilan kutadi.
+ * Har bola har 0.5 s da 4 MB yangi xotira olib, unga yozadi va qaytaradi (demand paging):
+ * har yozuvda sahifa yo'q — page fault. Akvariumda baliqlardan sariq pufakchalar chiqadi.
  * Foydalanish: baliq_tugish [N]      (N = 1..20, standart 5)
  */
 #include <stdio.h>
@@ -14,6 +16,7 @@
 #ifdef _WIN32
 #include <windows.h>
 #else
+#include <sys/mman.h>
 #include <sys/types.h>
 #include <sys/wait.h>
 #include <time.h>
@@ -24,6 +27,8 @@
 #define BASE_LIFETIME  30    /* birinchi bola 30 s yashaydi */
 #define LIFETIME_STEP  4     /* har keyingisi 4 s ko'proq — birma-bir tugaydi */
 #define SLICE_MS       100   /* CPU yuklamasi shu bo'laklarda: band + uxlash */
+#define CHURN_MB       4     /* page fault demosi: har safar shuncha yangi xotira */
+#define CHURN_EVERY_MS 500   /* ... har shuncha millisekundda */
 
 /* Bolalar uchun xotira (MB) va CPU (%) — har xil o'lchamdagi baliqlar chiqishi uchun */
 static const int CHILD_MB[]  = { 5, 50, 200, 20, 120, 8, 300 };
@@ -57,6 +62,30 @@ static void sleep_ms(int ms)
 #endif
 }
 
+/* Page fault demosi: OS'dan to'g'ridan-to'g'ri yangi sahifalar oladi, ularga yozadi va
+ * qaytaradi. Yangi sahifa birinchi yozilganda fizik xotirada yo'q — page fault, kernel
+ * nol bilan to'ldirilgan sahifani beradi (demand paging). malloc emas: u xotirani
+ * qayta ishlatib, page fault bermasligi mumkin. */
+static void churn_pages(void)
+{
+    size_t size = (size_t)CHURN_MB * 1024 * 1024;
+#ifdef _WIN32
+    char *pages = VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+
+    if (pages == NULL)
+        return;
+    memset(pages, 1, size);
+    VirtualFree(pages, 0, MEM_RELEASE);
+#else
+    char *pages = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+
+    if (pages == MAP_FAILED)
+        return;
+    memset(pages, 1, size);
+    munmap(pages, size);
+#endif
+}
+
 /* ---------------- Bola jarayon ishi (ikkala platformada bir xil) ---------------- */
 
 /* volatile — kompilyator "bu xotira ishlatilmaydi" deb malloc/memset'ni olib
@@ -70,6 +99,7 @@ static int child_work(int mb, int cpu, int seconds)
     size_t    size = (size_t)mb * 1024 * 1024;
     char     *memory = malloc(size > 0 ? size : 1);
     long long end = now_ms() + (long long)seconds * 1000;
+    long long next_churn = now_ms();
 
     if (memory == NULL) {
         fprintf(stderr, "bola: %d MB xotira ajratilmadi\n", mb);
@@ -82,6 +112,10 @@ static int child_work(int mb, int cpu, int seconds)
     while (now_ms() < end) {
         long long busy_until = now_ms() + SLICE_MS * cpu / 100;
 
+        if (now_ms() >= next_churn) {                /* page fault'lar (sariq pufakchalar) */
+            churn_pages();
+            next_churn += CHURN_EVERY_MS;
+        }
         while (now_ms() < busy_until)
             spin_counter++;                          /* band ishlash — CPU yuklamasi */
         sleep_ms(SLICE_MS * (100 - cpu) / 100);      /* qolgan vaqt — dam olish */

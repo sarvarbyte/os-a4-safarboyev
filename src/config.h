@@ -86,6 +86,8 @@
 #define BUBBLE_GROW_ROWS     3.0f  /* shuncha qator ko'tarilgach pufak kattalashadi */
 #define BUBBLE_RISE_SPEED    3.5f
 #define BUBBLE_POP_TIME      0.25f
+#define FAULT_BUBBLE_MIN     100.0 /* page fault/s shundan ko'p bo'lsa baliq pufak chiqaradi */
+#define FAULT_BUBBLE_MAX     4.0f  /* bitta baliqdan ko'pi bilan shuncha pufak / soniya */
 
 /* ---- --list rejimi ---- */
 #define LIST_SAMPLE_MS       500   /* CPU% uchun ikki snapshot orasidagi pauza */
